@@ -16,6 +16,7 @@ DEFAULTS = {
     "min_coverage": 0.85,
     "max_gap_seconds": 45.0,
     "max_repeat_run": 3,
+    "preflight_min_words": 15,
     "forbidden_terms": [],
     "subtitle_prefix": "Reunión",
 }

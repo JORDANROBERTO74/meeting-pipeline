@@ -3,7 +3,7 @@
 Cómo entra un audio y termina convertido en un resumen ejecutivo auditable y, opcionalmente,
 en un documento entregable.
 
-**Versión 1.2** · Probado con: reuniones del 03/12/2026 (31 min) y 07/12/2026 (80 min)
+**Versión 1.3** · Probado con: reuniones del 03/12/2026 (31 min) y 07/12/2026 (80 min)
 
 > Este repo es **portable**: no contiene rutas absolutas ni nombres de clientes.
 > Lo específico de cada proyecto va en `pipeline.config.local.json` del workspace que lo use.
@@ -14,12 +14,22 @@ en un documento entregable.
 
 | Componente | Versión | Cómo se resuelve |
 |---|---|---|
-| Python | 3.12+ | — |
+| Python | 3.9+ | — |
 | `faster-whisper` | 1.2.1 | `pip install -r requirements.txt` |
 | `av` | **>= 14, < 17** | `av 19` rompe faster-whisper. No actualizar. |
 | `python-docx` | >= 1.1 | Solo para el entregable |
 | ffmpeg / ffprobe | cualquiera reciente | En el PATH |
 | Modelo `faster-whisper-medium` | 1,46 GB | `WHISPER_MODEL` o `scripts\setup-model.ps1` |
+
+**Verificar el entorno antes de transcribir:**
+
+```powershell
+python _tools\check_environment.py
+```
+
+Comprueba Python, las cuatro dependencias con sus rangos de versión, ffmpeg/ffprobe y el modelo.
+Falla si `av` está fuera de rango, en vez de descubrirlo cuarenta minutos después empezada la
+transcripción.
 
 **Resolución del modelo**, en orden: argumento explícito → `WHISPER_MODEL` → `_models/faster-whisper-medium` relativo al repo.
 
@@ -89,18 +99,30 @@ Las dos las corre **`verify_pipeline.py`**, que es la puerta única.
 
 **Antes de transcribir 30 min, verificar 60 s.**
 
-| Check | Cómo | Falla si |
-|---|---|---|
-| Se decodifica | `ffprobe -v error -show_entries format=duration -of default=nw=1 <archivo>` | No devuelve duración |
-| Es audio | `ffprobe ... -show_entries stream=codec_type` | No hay stream `audio` |
-| Suena la reunión | Transcribir los primeros 60 s con `small` | No aparece vocabulario del dominio |
-| Idioma | Forzar `language` de `pipeline.config.json` | — |
+```powershell
+python _tools\verify_preflight.py <audio>
+python _tools\verify_preflight.py <audio> --seconds 180   # si arranca con charla informal
+```
+
+Chequea, en orden: existe · tiene stream de audio · se decodifica con `ffprobe` · duración
+plausible (30 s a 4 h) · **hay voz** (transcribe 60 s con `small` y exige ≥ 15 palabras).
+
+| Check | Falla si |
+|---|---|
+| Se decodifica | No devuelve duración |
+| Es audio | No hay stream `audio` |
+| Hay voz | Menos de `preflight_min_words` en la muestra |
+| Idioma | Se usa el de `pipeline.config.json` |
 
 **Si falla:** se reporta y **no se transcribe**.
 
+> **El criterio es voz, no vocabulario.** La primera versión exigía coincidencias de una lista
+> de términos de ganadería y **rechazó la reunión del 07/12**, que arranca hablando de "features"
+> y "simpleza". Los términos del dominio (`--domain`) se informan pero **no deciden**.
+
 > **Lección del 03/12:** el audio empezaba con ~1 min de charla informal. El prevuelo confirma
-> que el archivo es el correcto, **no** que las primeras palabras sean del tema.
-> **Lección del 07/12:** el audio arrancó directo en tema; no siempre hace falta buscar más adelante.
+> que el archivo es el correcto, **no** que las primeras palabras sean del tema. Por eso el
+> criterio es "hay voz", y por eso existe `--seconds 180`.
 
 ---
 
@@ -390,6 +412,8 @@ meeting-pipeline\
 │
 ├── _tools\
 │   ├── pipeline_config.py   configuración y resolución del modelo
+│   ├── check_environment.py ¿el entorno puede correr el pipeline?
+│   ├── verify_preflight.py  ¿el audio sirve? (antes de transcribir)
 │   ├── transcribe.py        audio → JSON de segmentos
 │   ├── verify_coverage.py   ¿se perdió audio?
 │   ├── check_loops.py       ¿hay texto inventado?
@@ -419,6 +443,16 @@ meeting-pipeline\
 python _tools\verify_pipeline.py <carpeta-reunion> --raw _work\raw-YYYY-MM-DD-final.json
 ```
 
+**`--raw` es obligatorio.** Sin él, las dos verificaciones que miran el audio no corren y el
+`OK` no significaría nada. El script **rechaza** la invocación en vez de aprobar a medias:
+
+```
+USO INCORRECTO: falta --raw.
+```
+
+Para verificar solo los `.md` a sabiendas —por ejemplo mientras se redacta— existe el escape
+explícito `--docs-only`, que marca cobertura y bucles como `⚠ SALTADO`.
+
 | Check | Falla si |
 |---|---|
 | Cobertura | < 85 % o algún hueco > 45 s |
@@ -428,6 +462,7 @@ python _tools\verify_pipeline.py <carpeta-reunion> --raw _work\raw-YYYY-MM-DD-fi
 | Pendientes | el análisis tiene abiertos sin fila en el registro |
 
 Salida: una tabla con el estado de cada check y `RESULTADO: OK` o `RESULTADO: FALLA`.
+Códigos: `0` OK (o OK parcial con `--docs-only`), `1` falla, `2` uso incorrecto.
 
 ---
 
@@ -450,3 +485,4 @@ Salida: una tabla con el estado de cada check y `RESULTADO: OK` o `RESULTADO: FA
 | 1.0 | 03/12/2026 | Primera versión. 5 etapas, 5 archivos. |
 | 1.1 | 04/12/2026 | Calibración del umbral de cobertura; formato `HH:MM:SS`; `verify_meeting.py`. |
 | 1.2 | 07/12/2026 | **Bucles de alucinación** como verificación obligatoria; `verify_pipeline.py` como puerta única; `-c copy` → `pcm_s16le`; pase en background y costo real medido; etapa `.docx`; configuración por workspace; repo portable sin rutas ni nombres de cliente. |
+| 1.3 | 07/12/2026 | **`--raw` obligatorio** en la puerta única (`--docs-only` como escape explícito); `verify_preflight.py` con criterio de **voz**, no de vocabulario; `check_environment.py`; el prevuelo deja de ser manual. |

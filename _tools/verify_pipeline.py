@@ -120,7 +120,16 @@ def main() -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("meeting_folder")
-    parser.add_argument("--raw", default=None, help="raw JSON para cobertura y bucles")
+    parser.add_argument(
+        "--raw",
+        default=None,
+        help="raw JSON para cobertura y bucles. OBLIGATORIO salvo con --docs-only",
+    )
+    parser.add_argument(
+        "--docs-only",
+        action="store_true",
+        help="verifica solo los .md, saltando cobertura y bucles a sabiendas",
+    )
     parser.add_argument(
         "--strict-loops",
         action="store_true",
@@ -133,6 +142,21 @@ def main() -> int:
     folder = Path(args.meeting_folder)
     if not folder.is_dir():
         print(f"No es una carpeta: {folder}")
+        return 2
+
+    # Un OK sin haber mirado el audio es peor que ninguna verificación: la
+    # disciplina de recordar cuatro comandos volveria por la puerta de atras.
+    if not args.raw and not args.docs_only:
+        print("USO INCORRECTO: falta --raw.")
+        print("  Las dos verificaciones más importantes (¿se perdió audio? ¿hay texto")
+        print("  inventado?) necesitan el raw.json. Sin ellas el OK no significa nada.")
+        print("")
+        print("  Correcto:  verify_pipeline.py <carpeta> --raw _work\\raw-YYYY-MM-DD-final.json")
+        print("  Consciente: verify_pipeline.py <carpeta> --docs-only   (solo los .md)")
+        return 2
+
+    if args.docs_only and args.raw:
+        print("USO INCORRECTO: --docs-only y --raw son excluyentes.")
         return 2
 
     config = load_config()
@@ -149,8 +173,8 @@ def main() -> int:
         state = OK if not problems else (FAIL if args.strict_loops else "⚠ ADVERTENCIA")
         results.append(("Bucles", state, summary, problems))
     else:
-        results.append(("Cobertura", WARN, "sin --raw", []))
-        results.append(("Bucles", WARN, "sin --raw", []))
+        results.append(("Cobertura", WARN, "docs-only", []))
+        results.append(("Bucles", WARN, "docs-only", []))
 
     # 3, 4, 5 — dependen de los .md
     pendientes = Path(args.pendientes) if args.pendientes else None
@@ -183,6 +207,14 @@ def main() -> int:
     skipped = [n for n, s, _, _ in results if s == WARN]
     if skipped:
         print(f"\nRESULTADO: OK (parcial — {', '.join(skipped)} sin verificar)")
+        return 0
+
+    warnings = [(n, p) for n, s, _, p in results if s.startswith("⚠") and p]
+    if warnings:
+        print("\nRESULTADO: OK con ADVERTENCIAS (usá --strict-loops para que fallen)")
+        for name, problems in warnings:
+            for problem in problems:
+                print(f"  [{name}] {problem}")
         return 0
 
     print("\nRESULTADO: OK")

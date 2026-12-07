@@ -34,26 +34,35 @@ pip install -r requirements.txt
 
 # el modelo (1,46 GB) — o definí WHISPER_MODEL apuntando a uno existente
 .\scripts\setup-model.ps1
+
+# ¿está todo listo? python, dependencias, ffmpeg y modelo
+python _tools\check_environment.py
 ```
 
-Requisitos: Python 3.12+, ffmpeg/ffprobe en el PATH.
+Requisitos: Python 3.9+, ffmpeg/ffprobe en el PATH.
 **`av` debe ser >= 14, < 17.** `av 19` rompe faster-whisper.
 
 ---
 
-## Uso en tres comandos
+## Uso en cuatro comandos
 
 ```powershell
+# 0. ¿el audio sirve? decodifica, tiene voz, duración plausible
+python _tools\verify_preflight.py <audio>
+
 # 1. crear la carpeta de la reunión
 .\scripts\new-meeting.ps1 -Reuniones ..\proyecto\01-REUNIONES -Tema "revision-features"
 
 # 2. transcribir (en background: ~1,4 s de cómputo por segundo de audio)
 python _tools\transcribe.py _work\audio.wav _work\raw-2026-12-07.json
 
-# 3. verificar todo de una vez
+# 3. verificar todo de una vez — --raw es OBLIGATORIO
 python _tools\verify_pipeline.py ..\proyecto\01-REUNIONES\2026-12-07-revision-features `
     --raw _work\raw-2026-12-07.json
 ```
+
+Sin `--raw` la puerta única **rechaza** la invocación: un `OK` que no miró el audio es peor que
+ninguna verificación. Para verificar solo los `.md`, el escape explícito es `--docs-only`.
 
 El método completo, etapa por etapa, con las lecciones medidas: **[PIPELINE.md](PIPELINE.md)**.
 
@@ -83,7 +92,9 @@ Cada proyecto tiene los suyos; por eso **no viven en el código**.
 
 | Script | Qué hace |
 |---|---|
-| `verify_pipeline.py` | **La puerta única.** Corre cobertura, bucles, citas, promoción y pendientes. |
+| `verify_pipeline.py` | **La puerta única.** Corre cobertura, bucles, citas, promoción y pendientes. `--raw` obligatorio. |
+| `check_environment.py` | ¿el entorno puede correr el pipeline? (versiones, ffmpeg, modelo) |
+| `verify_preflight.py` | ¿el audio sirve? Antes de invertir una hora transcribiendo. |
 | `transcribe.py` | audio → JSON de segmentos |
 | `verify_coverage.py` | ¿se perdió audio? |
 | `check_loops.py` | ¿hay texto inventado? |
