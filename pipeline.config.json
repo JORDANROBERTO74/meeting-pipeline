@@ -1,0 +1,8 @@
+{
+  "language": "es",
+  "min_coverage": 0.85,
+  "max_gap_seconds": 45,
+  "max_repeat_run": 3,
+  "forbidden_terms": [],
+  "subtitle_prefix": "Reunión"
+}

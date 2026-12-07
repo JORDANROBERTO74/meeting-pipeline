@@ -1,0 +1,24 @@
+# Modelo de Whisper — nunca se versiona (1,46 GB)
+_models/
+
+# Temporales de ejecución
+_work/
+
+# Audio y video: la evidencia se guarda fuera del repo; su SHA-256 queda en el README de la reunión
+*.wav
+*.m4a
+*.mp4
+*.mp3
+
+# Documentos generados (se regeneran desde resumen.md)
+*.docx
+
+# Entornos y builds
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Configuración local del workspace (contiene nombres del cliente)
+pipeline.config.local.json

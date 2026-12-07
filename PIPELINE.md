@@ -1,0 +1,450 @@
+# Pipeline de reuniones
+
+Cómo entra un audio y termina convertido en un resumen ejecutivo auditable y, opcionalmente,
+en un documento entregable.
+
+**Versión 1.2** · Probado con: reuniones del 03/12/2026 (31 min) y 07/12/2026 (80 min)
+
+> Este repo es **portable**: no contiene rutas absolutas ni nombres de clientes.
+> Lo específico de cada proyecto va en `pipeline.config.local.json` del workspace que lo use.
+
+---
+
+## Requisitos
+
+| Componente | Versión | Cómo se resuelve |
+|---|---|---|
+| Python | 3.12+ | — |
+| `faster-whisper` | 1.2.1 | `pip install -r requirements.txt` |
+| `av` | **>= 14, < 17** | `av 19` rompe faster-whisper. No actualizar. |
+| `python-docx` | >= 1.1 | Solo para el entregable |
+| ffmpeg / ffprobe | cualquiera reciente | En el PATH |
+| Modelo `faster-whisper-medium` | 1,46 GB | `WHISPER_MODEL` o `scripts\setup-model.ps1` |
+
+**Resolución del modelo**, en orden: argumento explícito → `WHISPER_MODEL` → `_models/faster-whisper-medium` relativo al repo.
+
+---
+
+## El flujo
+
+```
+   AUDIO
+     │
+  ①  PREVUELO          ¿el audio sirve?
+     │
+  ②  TRANSCRIPCIÓN     ¿qué se dijo?            (inmutable, no interpreta)
+     │
+  ③  ANÁLISIS          ¿cómo se organiza?       (organiza, NO prioriza)
+     │
+  ④  RESUMEN           ¿qué importa?            (decide)
+     │
+  4½ ENTREGABLE        ¿cómo sale del estudio?  (opcional, .docx)
+     │
+  ⑤  PENDIENTES        ¿qué quedó abierto?      (cruza con reuniones anteriores)
+     │
+  ⑥  TÚ DECIDES        ¿qué es un ticket?       (nunca automático)
+```
+
+**Regla madre:** cada etapa puede volver a ejecutarse sin rehacer las anteriores.
+Re-resumir no requiere re-analizar. Re-analizar no requiere re-transcribir.
+
+---
+
+## Las dos verificaciones de transparencia
+
+Son **distintas** y las dos son obligatorias:
+
+| Verificación | Pregunta | Herramienta |
+|---|---|---|
+| **Cobertura** | ¿se perdió audio? | `verify_coverage.py` |
+| **Bucles** | ¿hay texto inventado? | `check_loops.py` |
+
+> **Lección del 07/12:** el pase principal reportó **91,86 % de cobertura con 0 huecos > 45 s**
+> y aun así contenía **17 segmentos alucinados**. La cobertura mide dónde falta audio;
+> no dice nada sobre dónde el audio es falso. Whisper entró en un bucle sobre un corte de audio
+> y repitió la misma frase 27 segundos seguidos.
+
+Las dos las corre **`verify_pipeline.py`**, que es la puerta única.
+
+---
+
+## Etapas, artefactos y verificaciones
+
+| # | Etapa | Ejecuta | Artefacto | Verificación |
+|---|---|---|---|---|
+| 0 | Ingreso | Tú | `grabacion-YYYY-MM-DD.<ext>` | Existe, se decodifica con `ffprobe` |
+| 1 | Prevuelo | Automático | (sin artefacto) | Ver §1 |
+| 2 | Transcripción | Automático | `transcripcion.md` | Cobertura ≥ 85 % · huecos ≤ 45 s · **0 bucles** |
+| 3 | Análisis | Redactado | `analisis.md` | Toda cita existe en la transcripción |
+| 4 | Resumen | Redactado | `resumen.md` | Toda afirmación con `[CITA hh:mm:ss]` o `[INFERENCIA]` |
+| 4½ | Entregable | Automático | `entregable-YYYY-MM-DD.docx` | Generado **desde** `resumen.md` |
+| 5 | Pendientes | Automático + revisión | `_pendientes.md` | Igual número de abiertos que en el análisis |
+| 6 | Decisión | **Tú** | Sistema externo | — |
+
+**Verificación global:** `python _tools\verify_pipeline.py <carpeta-reunion> --raw <raw.json>`
+
+---
+
+## 1. Prevuelo (etapa 0–1)
+
+**Antes de transcribir 30 min, verificar 60 s.**
+
+| Check | Cómo | Falla si |
+|---|---|---|
+| Se decodifica | `ffprobe -v error -show_entries format=duration -of default=nw=1 <archivo>` | No devuelve duración |
+| Es audio | `ffprobe ... -show_entries stream=codec_type` | No hay stream `audio` |
+| Suena la reunión | Transcribir los primeros 60 s con `small` | No aparece vocabulario del dominio |
+| Idioma | Forzar `language` de `pipeline.config.json` | — |
+
+**Si falla:** se reporta y **no se transcribe**.
+
+> **Lección del 03/12:** el audio empezaba con ~1 min de charla informal. El prevuelo confirma
+> que el archivo es el correcto, **no** que las primeras palabras sean del tema.
+> **Lección del 07/12:** el audio arrancó directo en tema; no siempre hace falta buscar más adelante.
+
+---
+
+## 2. Transcripción (etapa 2)
+
+**Regla dura: la transcripción no interpreta.** No corrige nombres, no completa frases, no agrupa.
+
+```powershell
+# 0. crear la carpeta de la reunión
+.\scripts\new-meeting.ps1 -Reuniones <NN-REUNIONES> -Tema "<tema-corto>"
+
+# 1. normalizar (a _work, nunca a la carpeta de la reunión)
+ffmpeg -y -i grabacion-YYYY-MM-DD.<ext> -ac 1 -ar 16000 -c:a pcm_s16le _work\audio.wav
+
+# 2. transcribir  ← EN BACKGROUND, ver abajo
+python _tools\transcribe.py _work\audio.wav _work\raw-YYYY-MM-DD.json
+
+# 3. VERIFICAR COBERTURA Y BUCLES  ← obligatorio
+python _tools\verify_coverage.py _work\raw-YYYY-MM-DD.json
+python _tools\check_loops.py _work\raw-YYYY-MM-DD.json
+
+# 4. construir el .md
+python _tools\build_transcript.py _work\raw-YYYY-MM-DD-final.json --out transcripcion.md --header _work\header.md
+```
+
+### Duración real del pase
+
+Medido en CPU, sin GPU: **~1,4 s de cómputo por segundo de audio.**
+
+| Audio | Cómputo |
+|---|---|
+| 31 min | ~45 min |
+| 80 min | **~1 h 52 min** |
+
+Un audio de una hora **no cabe en una llamada de shell con timeout**. Se corre en background
+y se espera el job. El modelo tarda 6–80 s en cargar: eso es normal, no es un error.
+
+### Cómo interpretar la cobertura
+
+**Una cobertura del 100 % es imposible y no es la señal.** El modelo deja huecos chicos en cada
+pausa entre frases (1 a 15 s cada uno).
+
+| Dato | Valor normal | Valor de alerta |
+|---|---|---|
+| Cobertura | 85 – 97 % | < 85 % |
+| Huecos de 1–15 s | 15–110 (pausas) | es normal |
+| **Hueco máximo** | **< 45 s** | **> 45 s → re-transcribir ese tramo** |
+
+### Re-transcribir un hueco
+
+```powershell
+# -ss ANTES de -i: corte rápido y exacto (verificado sobre MP4/AAC)
+ffmpeg -y -i <audio> -ss <inicio> -t <duracion> -ac 1 -ar 16000 -c:a pcm_s16le _work\gap.wav
+
+python _tools\transcribe.py _work\gap.wav _work\gap-raw.json
+
+# fusionar con offset exacto — no a mano
+python _tools\merge_gap.py _work\raw-YYYY-MM-DD.json _work\gap-raw.json `
+    --offset <inicio> --end <fin> --out _work\raw-YYYY-MM-DD-final.json
+
+python _tools\verify_coverage.py _work\raw-YYYY-MM-DD-final.json   # repetir hasta OK
+```
+
+> **Corrección de la v1.2:** la v1.1 decía `-c copy`. **No sirve** para AAC→WAV: `-c copy` copia
+> el codec original. Hay que forzar `-ac 1 -ar 16000 -c:a pcm_s16le`.
+
+### Bucles de alucinación — sección nueva en v1.2
+
+**Síntoma:** cientos de segmentos con la misma frase corta, sobre un tramo de 1 a 3 minutos.
+En el 07/12: "¿Qué es lo que está pasando?" repetido 9 veces, más "No, no, no…" repetido 4 veces.
+
+**Causa:** un **corte del audio**, silencio prolongado o ruido sin habla. Whisper no puede
+emitir "silencio", así que repite la última frase.
+
+**Confirmación:** `check_loops.py` reporta la racha con su duración.
+
+**Solución:**
+
+```powershell
+# re-transcribir SOLO el tramo, con VAD activo
+python -c "from faster_whisper import WhisperModel; ... vad_filter=True,
+           vad_parameters=dict(threshold=0.35, min_silence_duration_ms=800) ..."
+```
+
+En el 07/12 el VAD devolvió **un solo segmento** sobre 112 s de audio: el 97 % era silencio.
+Se conservó ese segmento y el resto del bucle se descartó. **No se perdió conversación.**
+
+Después de corregir, **repetir `check_loops.py`** hasta 0 rachas.
+
+### Errores conocidos (ya resueltos, no volver a chocar)
+
+| Síntoma | Causa | Solución |
+|---|---|---|
+| `TypeError: open() got an unexpected keyword argument 'metadata_errors'` | `av 19` rompe faster-whisper | **Fijar `av<17`**: `pip install "av>=14,<17"` |
+| El modelo "se descarga" 30 min sin avanzar (CPU casi 0) | El cliente de HuggingFace se cuelga | `scripts\setup-model.ps1` (usa `curl`) |
+| `SyntaxWarning: invalid escape sequence` | Ruta Windows dentro de un docstring | Usar `/` en el docstring |
+| Carga del modelo tarda 50–80 s | Normal en CPU, sin GPU | No es un error |
+| El job termina con exit 1 pero el JSON existe | PowerShell convierte el `SyntaxWarning` de stderr en error | Verificar el archivo, no el código de salida |
+
+---
+
+## 3. Análisis (etapa 3)
+
+**`analisis.md` = el mapa de la reunión. Organiza, NO prioriza.**
+
+| Hace | NO hace |
+|---|---|
+| Agrupa por tema | Decidir qué es importante |
+| Extrae citas con timestamp | Redactar en prosa sin respaldo |
+| Ordena cronológicamente | Proponer tickets |
+| Señala vocabulario local | Cerrar dudas |
+| Registra lo pospuesto | Interpretar lo que no se dijo |
+
+### Marcas de procedencia (obligatorias)
+
+| Marca | Significa |
+|---|---|
+| `[CITA 00:hh:mm]` | Está literalmente en el audio |
+| `[INFERENCIA]` | Lo deduce el analista. **No se dijo.** |
+
+**Formato del timestamp: `HH:MM:SS` completo.** Usar `[12:18]` rompe la verificación automática.
+
+### Cómo citar sin equivocarse
+
+`transcripcion.md` trae al principio un bloque comentado con **todos** los timestamps válidos:
+
+```html
+<!-- TIMESTAMPS: solo estos existen en esta transcripción. Copiar de acá, no de memoria.
+[00:00:00]
+[00:00:10]
+...
+-->
+```
+
+Y `find_quotes.py` localiza una frase y devuelve su timestamp exacto:
+
+```powershell
+python _tools\find_quotes.py _work\raw-YYYY-MM-DD-final.json frases.txt
+```
+
+> **Lección del 03/12:** 15 de 75 citas tenían timestamps que no existían.
+> **Lección del 07/12:** 23 de 109 en el primer borrador. **Se detectaron y corrigieron con estas
+> dos herramientas.** Nunca escribir timestamps de memoria.
+
+### Estructura
+
+Ver `_plantilla-carpeta/analisis.md`.
+
+---
+
+## 4. Resumen ejecutivo (etapa 4)
+
+**`resumen.md` = el único documento que decide qué importa.** Se lee en 3 minutos.
+
+### Estructura
+
+```
+En una línea · Tema 1 · Tema 2 · Transversal · Quedó abierto · Próximo paso
+```
+
+### Regla dura
+
+> **Toda afirmación lleva `[CITA HH:MM:SS]` o va marcada `[INFERENCIA]`.**
+
+### Prueba de promoción
+
+`verify_meeting.py` busca en `resumen.md` los términos de `forbidden_terms` en
+`pipeline.config.local.json`. Si aparecen, **falla**.
+
+**El repo portable NO trae nombres de clientes.** Cada workspace los declara:
+
+```json
+{
+  "forbidden_terms": ["<cliente>", "<sector local>", "<producto local>"],
+  "subtitle_prefix": "Reunión — <proyecto>"
+}
+```
+
+Si `forbidden_terms` está vacío, la verificación **avisa que no verificó** en vez de dar OK silencioso.
+
+---
+
+## 4½. Entregable `.docx` (etapa opcional)
+
+```powershell
+python _tools\build_docx.py <carpeta-reunion> --raw _work\raw-YYYY-MM-DD-final.json
+```
+
+- **Se niega a generar si `verify_pipeline.py` no pasó.** Un documento contaminado no sale del estudio.
+- Genera `entregable-YYYY-MM-DD.docx` en la carpeta de la reunión.
+- **Es el sexto archivo, opcional:** las reuniones internas no lo llevan.
+
+### Regla de fuente de verdad
+
+> El `.docx` se genera **desde** `resumen.md` y **nunca se edita a mano**.
+> Si se edita, el `.md` deja de ser la fuente y la verificación pierde sentido.
+
+Queda escrita en el pie de página de cada `.docx` generado. `verify_pipeline.py` avisa si
+encuentra un `entregable-*.docx` (recordá regenerarlo si cambiás el `.md`).
+
+**Conversión:** `#`→título, tablas markdown→tabla Word con bordes, `**`→negrita,
+`[CITA hh:mm:ss]`→enlace interno al bloque de la transcripción, `-`→viñeta.
+
+---
+
+## 5. Pendientes (etapa 5)
+
+**`_pendientes.md` es el único archivo que trasciende las reuniones.**
+
+- Lo que quedó abierto en el análisis **sube** a `_pendientes.md` con ID `P-NN`.
+- Cuando se resuelve, se marca `✅` con la reunión donde se cerró. **No se borra.**
+- Al arrancar una reunión nueva, **se lee antes** de analizar el audio.
+
+**Verificación:** el número de filas en «Quedó abierto» del análisis debe igualar el número de
+`P-NN` de esa fecha en el registro. `verify_pipeline.py` lo comprueba.
+
+**El registro es de cada workspace.** No se sincroniza entre proyectos: dos agentes escribiendo
+P-33 en dos lugares distintos es un problema que no querés tener.
+
+---
+
+## 6. Decisión (etapa 6)
+
+**Nunca automática.** El pipeline prepara el material; **el fundador crea los tickets**.
+
+El pipeline **nunca escribe** en el sistema de tickets. No crea borradores, no propone alcance,
+no redacta criterios de aceptación.
+
+---
+
+## Qué queda en cada carpeta de reunión
+
+```
+YYYY-MM-DD-<tema>[-2]\
+├── README.md              ficha: fecha, duración, estado de cada etapa
+├── grabacion-YYYY-MM-DD.<ext>
+├── transcripcion.md       lo que se dijo       (inmutable)
+├── analisis.md            lo que se entendió   (organizado)
+├── resumen.md             lo que importa       (ejecutivo)
+└── entregable-YYYY-MM-DD.docx    opcional, generado desde resumen.md
+```
+
+**Qué NO va en la carpeta:** WAV, JSON, scripts, temporales, borradores de ticket.
+
+**Criterio:** un archivo pertenece a la carpeta si le sirve a un humano dentro de un año.
+
+---
+
+## Convención de nombres
+
+```
+YYYY-MM-DD-<tema-corto>        una reunión del día
+YYYY-MM-DD-<tema-corto>-2      segunda reunión del mismo día
+```
+
+Minúsculas, con guiones, sin acentos. Si el tema no se conoce: `YYYY-MM-DD-reunion-1`.
+`scripts\new-meeting.ps1` aplica la convención sola.
+
+---
+
+## Índice de reuniones
+
+| Fecha | Carpeta | Audio | Cobertura | Pendientes |
+|---|---|---|---|---|
+| 2026-12-03 | `2026-12-03-rotacion-ganado-mantenimiento-pasturas` | `grabacion-2026-12-03.m4a` | 96,23 % · 0 bucles | P-01…P-11 |
+| 2026-12-04 | **`[SIN CARPETA]`** | — | — | P-12…P-21 cerrados |
+| 2026-12-07 | `2026-12-07-revision-features-fase-2` | `grabacion-2026-12-07.mp4` | 91,86 % · 1 bucle corregido | P-22…P-32 |
+
+> **2026-12-04 aparece en el registro de pendientes pero no tiene carpeta en `01-REUNIONES`.**
+> O esa sesión no se grabó, o sus artefactos no se archivaron. Queda registrado para que no se
+> pierda de vista; no se inventa.
+
+---
+
+## Estructura del repo
+
+```
+meeting-pipeline\
+├── PIPELINE.md              este archivo
+├── README.md                instalación y uso en 3 comandos
+├── requirements.txt
+├── pipeline.config.json     valores genéricos
+├── pipeline.config.local.json   (local, no versionado) nombres del cliente y umbrales
+├── .gitignore
+│
+├── _tools\
+│   ├── pipeline_config.py   configuración y resolución del modelo
+│   ├── transcribe.py        audio → JSON de segmentos
+│   ├── verify_coverage.py   ¿se perdió audio?
+│   ├── check_loops.py       ¿hay texto inventado?
+│   ├── build_transcript.py  JSON → transcripcion.md (+ bloque de timestamps)
+│   ├── verify_meeting.py    citas + promoción + pendientes
+│   ├── verify_pipeline.py   PUERTA ÚNICA — corre todo
+│   ├── merge_gap.py         fusión de re-pases con offset exacto
+│   ├── find_quotes.py       frase → timestamp
+│   ├── flatten.py           JSON → una línea por segmento (para leer)
+│   └── build_docx.py        resumen.md → entregable .docx
+│
+├── scripts\
+│   ├── setup-model.ps1      descarga del modelo con curl
+│   └── new-meeting.ps1      crea la carpeta desde la plantilla
+│
+├── _plantilla-carpeta\      los archivos vacíos como molde
+├── _models\                 el modelo (ignorado por git)
+└── _work\                   WAV y JSON temporales (ignorado por git)
+```
+
+---
+
+## Verificaciones
+
+```powershell
+# la puerta única: corre todas
+python _tools\verify_pipeline.py <carpeta-reunion> --raw _work\raw-YYYY-MM-DD-final.json
+```
+
+| Check | Falla si |
+|---|---|
+| Cobertura | < 85 % o algún hueco > 45 s |
+| Bucles | alguna racha de ≥ 3 segmentos idénticos con `--strict-loops` |
+| Citas | algún `[CITA]` no existe en la transcripción |
+| Prueba de promoción | `resumen.md` contiene algún término de `forbidden_terms` |
+| Pendientes | el análisis tiene abiertos sin fila en el registro |
+
+Salida: una tabla con el estado de cada check y `RESULTADO: OK` o `RESULTADO: FALLA`.
+
+---
+
+## Lo que el pipeline NO hace
+
+- **No escribe tickets** ni borradores de ticket.
+- **No decide alcance.**
+- **No modifica el sistema de tickets.**
+- **No inventa:** lo que el audio no dice queda como `[NO DICHO EN REUNIÓN]`.
+- **No automatiza el análisis ni el resumen:** esos los redacta el analista.
+- **No atribuye voces:** sin diarización. No consta quién dijo cada cosa, y asignar hablantes
+  sería una inferencia — exactamente lo que el pipeline prohíbe.
+
+---
+
+## Historial de versiones
+
+| Versión | Fecha | Cambio |
+|---|---|---|
+| 1.0 | 03/12/2026 | Primera versión. 5 etapas, 5 archivos. |
+| 1.1 | 04/12/2026 | Calibración del umbral de cobertura; formato `HH:MM:SS`; `verify_meeting.py`. |
+| 1.2 | 07/12/2026 | **Bucles de alucinación** como verificación obligatoria; `verify_pipeline.py` como puerta única; `-c copy` → `pcm_s16le`; pase en background y costo real medido; etapa `.docx`; configuración por workspace; repo portable sin rutas ni nombres de cliente. |

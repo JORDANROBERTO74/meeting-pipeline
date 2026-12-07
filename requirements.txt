@@ -1,0 +1,8 @@
+# faster-whisper para la transcripción
+faster-whisper==1.2.1
+
+# av 19 rompe faster-whisper: TypeError open() got an unexpected keyword argument 'metadata_errors'
+av>=14,<17
+
+# Generación del entregable .docx
+python-docx>=1.1
