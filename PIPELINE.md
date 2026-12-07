@@ -363,11 +363,13 @@ Minúsculas, con guiones, sin acentos. Si el tema no se conoce: `YYYY-MM-DD-reun
 
 ## Índice de reuniones
 
-| Fecha | Carpeta | Audio | Cobertura | Pendientes |
-|---|---|---|---|---|
-| 2026-12-03 | `2026-12-03-rotacion-ganado-mantenimiento-pasturas` | `grabacion-2026-12-03.m4a` | 96,23 % · 0 bucles | P-01…P-11 |
-| 2026-12-04 | **`[SIN CARPETA]`** | — | — | P-12…P-21 cerrados |
-| 2026-12-07 | `2026-12-07-revision-features-fase-2` | `grabacion-2026-12-07.mp4` | 91,86 % · 1 bucle corregido | P-22…P-32 |
+| Fecha | Carpeta | Audio | Cobertura | Bucles | Pendientes |
+|---|---|---|---|---|---|
+| 2026-12-03 | `2026-12-03-rotacion-ganado-mantenimiento-pasturas` | `grabacion-2026-12-03.m4a` | 96,23 % · hueco máx 13 s | 0 | 12 P-NN (P-01…P-11 más uno con fecha 03/12 y otro 04/12) |
+| 2026-12-04 | **`[SIN CARPETA]`** | — | — | — | P-12…P-21 cerrados |
+| 2026-12-07 | `2026-12-07-revision-features-fase-2` | `grabacion-2026-12-07.mp4` | 91,86 % · hueco máx 41 s | **1 corregido** | 11 P-NN (P-22…P-32) |
+
+Los valores están medidos con `verify_pipeline.py`, no estimados.
 
 > **2026-12-04 aparece en el registro de pendientes pero no tiene carpeta en `01-REUNIONES`.**
 > O esa sesión no se grabó, o sus artefactos no se archivaron. Queda registrado para que no se
