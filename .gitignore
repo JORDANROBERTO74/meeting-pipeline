@@ -1,10 +1,11 @@
-# Modelo de Whisper — nunca se versiona (1,46 GB)
+# Modelo de Whisper — nunca se versiona (1,5 GB)
 _models/
 
 # Temporales de ejecución
 _work/
 
-# Audio y video: la evidencia se guarda fuera del repo; su SHA-256 queda en el README de la reunión
+# Audio y video: la evidencia se guarda fuera del repo; su SHA-256 queda en el README de la reunión.
+# El audio de ejemplo se regenera con examples/make_example_audio.py
 *.wav
 *.m4a
 *.mp4
@@ -19,6 +20,16 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+build/
+dist/
+*.egg-info/
 
-# Configuración local del workspace (contiene nombres del cliente)
+# Configuración local del workspace (nombres del cliente y rutas de este equipo)
 pipeline.config.local.json
+meeting-pipeline.config.json
+
+# Sistema operativo / editores
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -3,7 +3,7 @@
 Cómo entra un audio y termina convertido en un resumen ejecutivo auditable y, opcionalmente,
 en un documento entregable.
 
-**Versión 1.4** · Probado con: reuniones del 03/12/2026 (31 min) y 07/12/2026 (80 min)
+**Versión 1.4** · Probado con audios reales de 31 y 80 minutos
 
 > Este repo es **portable**: no contiene rutas absolutas ni nombres de clientes.
 > Lo específico de cada proyecto va en `pipeline.config.local.json` del workspace que lo use.
@@ -56,7 +56,7 @@ ruta que vive en la conversación se pierde con cualquier reconexión. El contex
 | `av` | **>= 14, < 17** | `av 19` rompe faster-whisper. No actualizar. |
 | `python-docx` | >= 1.1 | Solo para el entregable |
 | ffmpeg / ffprobe | cualquiera reciente | En el PATH |
-| Modelo `faster-whisper-medium` | 1,46 GB | `WHISPER_MODEL` o `scripts\setup-model.ps1` |
+| Modelo `faster-whisper-medium` | 1,5 GB | `python _tools/setup_model.py`, o `WHISPER_MODEL` |
 
 **Verificar el entorno antes de transcribir:**
 
@@ -106,7 +106,7 @@ Son **distintas** y las dos son obligatorias:
 | **Cobertura** | ¿se perdió audio? | `verify_coverage.py` |
 | **Bucles** | ¿hay texto inventado? | `check_loops.py` |
 
-> **Lección del 07/12:** el pase principal reportó **91,86 % de cobertura con 0 huecos > 45 s**
+> **Caso medido:** un pase principal reportó **91,86 % de cobertura con 0 huecos > 45 s**
 > y aun así contenía **17 segmentos alucinados**. La cobertura mide dónde falta audio;
 > no dice nada sobre dónde el audio es falso. Whisper entró en un bucle sobre un corte de audio
 > y repitió la misma frase 27 segundos seguidos.
@@ -154,10 +154,10 @@ plausible (30 s a 4 h) · **hay voz** (transcribe 60 s con `small` y exige ≥ 1
 **Si falla:** se reporta y **no se transcribe**.
 
 > **El criterio es voz, no vocabulario.** La primera versión exigía coincidencias de una lista
-> de términos de ganadería y **rechazó la reunión del 07/12**, que arranca hablando de "features"
+> de términos de ganadería y **rechazó un audio válido**, que arrancaba hablando de "features"
 > y "simpleza". Los términos del dominio (`--domain`) se informan pero **no deciden**.
 
-> **Lección del 03/12:** el audio empezaba con ~1 min de charla informal. El prevuelo confirma
+> **Caso medido:** el audio empezaba con ~1 min de charla informal. El prevuelo confirma
 > que el archivo es el correcto, **no** que las primeras palabras sean del tema. Por eso el
 > criterio es "hay voz", y por eso existe `--seconds 180`.
 
@@ -169,7 +169,7 @@ plausible (30 s a 4 h) · **hay voz** (transcribe 60 s con `small` y exige ≥ 1
 
 ```powershell
 # 0. crear la carpeta de la reunión
-.\scripts\new-meeting.ps1 -Reuniones <NN-REUNIONES> -Tema "<tema-corto>"
+python _tools/new_meeting.py --tema "<tema-corto>"
 
 # 1. normalizar (a _work, nunca a la carpeta de la reunión)
 ffmpeg -y -i grabacion-YYYY-MM-DD.<ext> -ac 1 -ar 16000 -c:a pcm_s16le _work\audio.wav
@@ -229,7 +229,7 @@ python _tools\verify_coverage.py _work\raw-YYYY-MM-DD-final.json   # repetir has
 ### Bucles de alucinación — sección nueva en v1.2
 
 **Síntoma:** cientos de segmentos con la misma frase corta, sobre un tramo de 1 a 3 minutos.
-En el 07/12: "¿Qué es lo que está pasando?" repetido 9 veces, más "No, no, no…" repetido 4 veces.
+Caso medido: una frase corta repetida 9 veces, más otra repetida 4 veces.
 
 **Causa:** un **corte del audio**, silencio prolongado o ruido sin habla. Whisper no puede
 emitir "silencio", así que repite la última frase.
@@ -244,7 +244,7 @@ python -c "from faster_whisper import WhisperModel; ... vad_filter=True,
            vad_parameters=dict(threshold=0.35, min_silence_duration_ms=800) ..."
 ```
 
-En el 07/12 el VAD devolvió **un solo segmento** sobre 112 s de audio: el 97 % era silencio.
+En el caso medido, el VAD devolvió **un solo segmento** sobre 112 s de audio: el 97 % era silencio.
 Se conservó ese segmento y el resto del bucle se descartó. **No se perdió conversación.**
 
 Después de corregir, **repetir `check_loops.py`** hasta 0 rachas.
@@ -254,7 +254,7 @@ Después de corregir, **repetir `check_loops.py`** hasta 0 rachas.
 | Síntoma | Causa | Solución |
 |---|---|---|
 | `TypeError: open() got an unexpected keyword argument 'metadata_errors'` | `av 19` rompe faster-whisper | **Fijar `av<17`**: `pip install "av>=14,<17"` |
-| El modelo "se descarga" 30 min sin avanzar (CPU casi 0) | El cliente de HuggingFace se cuelga | `scripts\setup-model.ps1` (usa `curl`) |
+| El modelo "se descarga" 30 min sin avanzar (CPU casi 0) | El cliente de HuggingFace se cuelga | `python _tools/setup_model.py` (descarga directa, sin el cliente) |
 | `SyntaxWarning: invalid escape sequence` | Ruta Windows dentro de un docstring | Usar `/` en el docstring |
 | Carga del modelo tarda 50–80 s | Normal en CPU, sin GPU | No es un error |
 | El job termina con exit 1 pero el JSON existe | PowerShell convierte el `SyntaxWarning` de stderr en error | Verificar el archivo, no el código de salida |
@@ -300,8 +300,8 @@ Y `find_quotes.py` localiza una frase y devuelve su timestamp exacto:
 python _tools\find_quotes.py _work\raw-YYYY-MM-DD-final.json frases.txt
 ```
 
-> **Lección del 03/12:** 15 de 75 citas tenían timestamps que no existían.
-> **Lección del 07/12:** 23 de 109 en el primer borrador. **Se detectaron y corrigieron con estas
+> **Caso medido:** 15 de 75 citas tenían timestamps que no existían.
+> **Caso medido:** 23 de 109 en el primer borrador. **Se detectaron y corrigieron con estas
 > dos herramientas.** Nunca escribir timestamps de memoria.
 
 ### Estructura
@@ -416,23 +416,32 @@ YYYY-MM-DD-<tema-corto>-2      segunda reunión del mismo día
 ```
 
 Minúsculas, con guiones, sin acentos. Si el tema no se conoce: `YYYY-MM-DD-reunion-1`.
-`scripts\new-meeting.ps1` aplica la convención sola.
+`_tools/new_meeting.py` aplica la convención sola.
 
 ---
 
 ## Índice de reuniones
 
+El registro vivo del workspace. Se completa al cerrar cada reunión, con los valores que devuelve
+`verify_pipeline.py` — **medidos, no estimados**.
+
 | Fecha | Carpeta | Audio | Cobertura | Bucles | Pendientes |
 |---|---|---|---|---|---|
-| 2026-12-03 | `2026-12-03-rotacion-ganado-mantenimiento-pasturas` | `grabacion-2026-12-03.m4a` | 96,23 % · hueco máx 13 s | 0 | 12 P-NN (P-01…P-11 más uno con fecha 03/12 y otro 04/12) |
-| 2026-12-04 | **`[SIN CARPETA]`** | — | — | — | P-12…P-21 cerrados |
-| 2026-12-07 | `2026-12-07-revision-features-fase-2` | `grabacion-2026-12-07.mp4` | 91,86 % · hueco máx 41 s | **1 corregido** | 11 P-NN (P-22…P-32) |
+| `AAAA-MM-DD` | `AAAA-MM-DD-<tema>` | `grabacion-AAAA-MM-DD.<ext>` | `[%]` · hueco máx `[s]` | `[n]` | `[n]` P-NN |
 
-Los valores están medidos con `verify_pipeline.py`, no estimados.
+**Caso real medido** (para referencia de valores típicos):
 
-> **2026-12-04 aparece en el registro de pendientes pero no tiene carpeta en `01-REUNIONES`.**
-> O esa sesión no se grabó, o sus artefactos no se archivaron. Queda registrado para que no se
-> pierda de vista; no se inventa.
+| Dato | Reunión corta | Reunión larga |
+|---|---|---|
+| Duración del audio | ~31 min | ~80 min |
+| Cómputo de la transcripción | ~45 min | ~1 h 52 min |
+| Cobertura | 96,2 % | 91,9 % |
+| Hueco máximo | 13 s | 41 s |
+| Bucles | 0 | **1 (corregido)** |
+
+> **No ocultes un hueco de archivo.** Si una reunión figura en el registro de pendientes pero
+> no tiene carpeta, anotá `[SIN CARPETA]` en vez de omitirla. Se pierde de vista solo si no
+> queda escrito; no se inventa el contenido.
 
 ---
 
@@ -460,13 +469,16 @@ meeting-pipeline\
 │   ├── merge_gap.py         fusión de re-pases con offset exacto
 │   ├── find_quotes.py       frase → timestamp
 │   ├── flatten.py           JSON → una línea por segmento (para leer)
-│   └── build_docx.py        resumen.md → entregable .docx
+│   ├── build_docx.py        resumen.md → entregable .docx
+│   ├── new_meeting.py       crea la carpeta desde la plantilla
+│   └── setup_model.py       descarga el modelo (portable, sin el cliente de HF)
 │
-├── scripts\
-│   ├── setup-model.ps1      descarga del modelo con curl
-│   └── new-meeting.ps1      crea la carpeta desde la plantilla
+├── scripts\                 atajos de Windows; delegan en _tools/*.py
+│   ├── setup-model.ps1
+│   └── new-meeting.ps1
 │
 ├── _plantilla-carpeta\      los archivos vacíos como molde
+├── examples\                audio sintético + reunión de ejemplo verificable
 ├── _models\                 el modelo (ignorado por git)
 └── _work\                   WAV y JSON temporales (ignorado por git)
 ```

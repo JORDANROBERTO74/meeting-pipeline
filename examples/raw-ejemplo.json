@@ -1,0 +1,68 @@
+{
+ "duration": 51.959375,
+ "language": "es",
+ "language_probability": 1,
+ "model": "faster-whisper-medium",
+ "segments": [
+  {
+   "start": 0.0,
+   "end": 4.2,
+   "text": "Bueno, arrancamos con Larry Union de ejemplo."
+  },
+  {
+   "start": 4.2,
+   "end": 8.32,
+   "text": "El objetivo de hoy es definir el flujo de inventario."
+  },
+  {
+   "start": 8.32,
+   "end": 13.64,
+   "text": "Tenemos dos grupos de animales, uno de 100 y otro de 250."
+  },
+  {
+   "start": 13.64,
+   "end": 17.32,
+   "text": "Cada tropa tiene que poder configurarse por rancho."
+  },
+  {
+   "start": 17.32,
+   "end": 22.92,
+   "text": "El inventario se hace dos veces al año, antes del invierno y antes del verano."
+  },
+  {
+   "start": 22.92,
+   "end": 27.82,
+   "text": "En cada inventario pesamos a todos los animales y reclasificamos."
+  },
+  {
+   "start": 27.82,
+   "end": 31.1,
+   "text": "Yo propongo que el sistema calcule la ganancia diaria de peso."
+  },
+  {
+   "start": 31.1,
+   "end": 36.82,
+   "text": "De acuerdo, y que avise cuando un grupo tenga más de 30 kilos de diferencia."
+  },
+  {
+   "start": 36.82,
+   "end": 43.94,
+   "text": "Perfecto, entonces queda abierto si el peso se toma por muestreo o completo."
+  },
+  {
+   "start": 43.94,
+   "end": 47.7,
+   "text": "Nos falta definir quien entrega los datos de prueba."
+  },
+  {
+   "start": 47.7,
+   "end": 50.42,
+   "text": "Seguimos el PrA examo jueves."
+  },
+  {
+   "start": 50.42,
+   "end": 51.14,
+   "text": "Gracias."
+  }
+ ]
+}

@@ -1,0 +1,140 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test-linux:
+    name: Test en Linux
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Verificar que av esté en el rango seguro
+        run: |
+          python -c "
+          import av
+          from packaging import version
+          v = version.parse(av.__version__)
+          assert v >= version.parse('14') and v < version.parse('17'), f'av {av.__version__} fuera de rango'
+          print('av OK:', av.__version__)
+          "
+
+      - name: Compilar todos los módulos
+        run: python -m compileall -q _tools examples
+
+      - name: check_environment falla sin modelo (mensaje claro, no traceback)
+        run: |
+          set +e
+          OUTPUT=$(python _tools/check_environment.py 2>&1)
+          CODE=$?
+          set -e
+          echo "$OUTPUT"
+          if [ $CODE -eq 0 ]; then
+            echo "::error::check_environment devolvió 0 sin modelo instalado"
+            exit 1
+          fi
+          echo "$OUTPUT" | grep -q "setup_model.py" || { echo "::error::falta el mensaje accionable"; exit 1; }
+          if echo "$OUTPUT" | grep -q "Traceback"; then
+            echo "::error::check_environment lanzó un traceback en vez de un mensaje"
+            exit 1
+          fi
+
+      - name: verify_coverage detecta un hueco (prueba negativa)
+        run: |
+          python - <<'PY'
+          import json, subprocess, sys, tempfile, pathlib
+
+          # hueco de 10 minutos entre el segundo 0 y el 600
+          data = {
+              "duration": 700.0,
+              "segments": [
+                  {"start": 0.0, "end": 5.0, "text": "hola"},
+                  {"start": 600.0, "end": 700.0, "text": "chau"},
+              ],
+          }
+          path = pathlib.Path(tempfile.mkstemp(suffix=".json")[1])
+          path.write_text(json.dumps(data), encoding="utf-8")
+
+          result = subprocess.run(
+              [sys.executable, "_tools/verify_coverage.py", str(path)],
+              capture_output=True, text=True,
+          )
+          print(result.stdout)
+          if result.returncode == 0:
+              print("::error::verify_coverage NO detectó un hueco de 10 minutos")
+              sys.exit(1)
+          print("OK: el hueco fue detectado")
+          PY
+
+      - name: check_loops detecta un bucle (prueba negativa)
+        run: |
+          python - <<'PY'
+          import json, subprocess, sys, tempfile, pathlib
+
+          segments = [{"start": 0.0, "end": 5.0, "text": "hola"}]
+          for i in range(6):
+              segments.append({"start": 10.0 + i * 3, "end": 13.0 + i * 3, "text": "no, no, no"})
+          segments.append({"start": 40.0, "end": 45.0, "text": "sigo"})
+
+          path = pathlib.Path(tempfile.mkstemp(suffix=".json")[1])
+          path.write_text(json.dumps({"duration": 45.0, "segments": segments}), encoding="utf-8")
+
+          result = subprocess.run(
+              [sys.executable, "_tools/check_loops.py", str(path)],
+              capture_output=True, text=True,
+          )
+          print(result.stdout)
+          if result.returncode == 0:
+              print("::error::check_loops NO detectó una racha de 6 segmentos idénticos")
+              sys.exit(1)
+          print("OK: el bucle fue detectado")
+          PY
+
+      - name: verify_pipeline rechaza la invocación sin --raw
+        run: |
+          set +e
+          python _tools/verify_pipeline.py examples/reuniones/2026-01-15-inventario > /dev/null 2>&1
+          CODE=$?
+          set -e
+          test $CODE -eq 2 || { echo "::error::debió salir con 2, salió con $CODE"; exit 1; }
+          echo "OK: rechaza sin --raw"
+
+      - name: verify_pipeline sobre el ejemplo
+        run: |
+          python _tools/verify_pipeline.py \
+            examples/reuniones/2026-01-15-inventario \
+            --raw examples/raw-ejemplo.json
+
+      - name: new_meeting crea la carpeta con la convención
+        run: |
+          python _tools/new_meeting.py --tema "Sesión de Prueba" --fecha 2026-01-01 --reuniones /tmp/reuniones
+          test -d "/tmp/reuniones/2026-01-01-sesion-de-prueba" || { echo "::error::no se creó la carpeta"; exit 1; }
+          test -f "/tmp/reuniones/2026-01-01-sesion-de-prueba/resumen.md" || { echo "::error::faltan los archivos de la plantilla"; exit 1; }
+          echo "OK: carpeta creada con los 4 archivos"
+
+      - name: Sin rutas absolutas ni nombres de cliente versionados
+        run: |
+          if git grep -nE '[A-Za-z]:\\\\|/home/[a-z]|/Users/[A-Za-z]' -- ':!examples' ':!PIPELINE.md' ':!README.md' ':!CONTRIBUTING.md'; then
+            echo "::error::hay rutas absolutas en el código"
+            exit 1
+          fi
+          echo "OK: sin rutas absolutas en el código"

@@ -1,83 +1,140 @@
 # meeting-pipeline
 
+[![CI](https://github.com/JORDANROBERTO74/meeting-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/JORDANROBERTO74/meeting-pipeline/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 Pipeline auditable para convertir una grabación de reunión en documentos verificables:
 transcripción, análisis, resumen ejecutivo y, opcionalmente, un `.docx` entregable.
 
-El valor no está en transcribir —eso lo hace `faster-whisper`— sino en que **cada documento
-se pueda verificar contra el audio**, y en que las fallas silenciosas de Whisper se detecten
-antes de publicar.
+El valor no está en transcribir —eso lo hace [faster-whisper](https://github.com/SYSTRAN/faster-whisper)—
+sino en que **cada documento se pueda verificar contra el audio**, y en que las fallas silenciosas
+de Whisper se detecten antes de publicar.
 
 ---
 
 ## Qué problema resuelve
 
-Whisper falla en dos formas distintas, y las dos son invisibles si no se mira:
+Whisper falla de dos formas distintas, y **ninguna de las dos es visible** si solo se mira el texto:
 
 | Falla | Qué hace | Cómo se detecta |
 |---|---|---|
-| Hueco | se salta minutos de audio sin avisar | `verify_coverage.py` |
-| Bucle | repite una frase sobre un corte de audio | `check_loops.py` |
+| **Hueco** | se salta minutos de audio sin avisar | `verify_coverage.py` |
+| **Bucle** | repite una frase sobre un corte de audio | `check_loops.py` |
 
-En la reunión del 03/12/2026 el pase principal se saltó **6 minutos** donde estaba definido un
-requisito completo. En la del 07/12/2026 reportó **91,86 % de cobertura con 0 huecos > 45 s**
-y aun así contenía **17 segmentos inventados**. Las dos cosas pasaron con la verificación en verde
-de solo un check.
+Casos reales medidos:
+
+- Un pase se saltó **6 minutos** de audio. Ahí estaba definido un requisito completo.
+- Otro pase reportó **91,86 % de cobertura con 0 huecos > 45 s** y aun así contenía
+  **17 segmentos inventados**, porque Whisper entró en un bucle sobre un corte.
+
+Las dos verificaciones miden cosas **distintas**: la cobertura dice dónde falta audio, los bucles
+dicen dónde el audio es falso. Por eso `verify_pipeline.py` corre las dos.
+
+Y sobre los documentos: ninguna cita puede apuntar a un timestamp que no existe, y el resumen
+no puede contener los términos que cada proyecto declare confidenciales.
 
 ---
 
 ## Instalación
 
-```powershell
-git clone <repo> meeting-pipeline
+Requiere **Python 3.9+** y **ffmpeg** en el PATH.
+
+```bash
+git clone https://github.com/JORDANROBERTO74/meeting-pipeline.git
 cd meeting-pipeline
 pip install -r requirements.txt
-
-# el modelo (1,46 GB) — o definí WHISPER_MODEL apuntando a uno existente
-.\scripts\setup-model.ps1
-
-# ¿está todo listo? python, dependencias, ffmpeg y modelo
-python _tools\check_environment.py
+python _tools/setup_model.py          # descarga el modelo (1,5 GB)
+python _tools/check_environment.py    # ¿está todo listo?
 ```
 
-Requisitos: Python 3.9+, ffmpeg/ffprobe en el PATH.
-**`av` debe ser >= 14, < 17.** `av 19` rompe faster-whisper.
+<details>
+<summary>ffmpeg por sistema</summary>
+
+| Sistema | Comando |
+|---|---|
+| Debian/Ubuntu | `sudo apt install ffmpeg` |
+| Fedora | `sudo dnf install ffmpeg` |
+| macOS | `brew install ffmpeg` |
+| Windows | `winget install Gyan.FFmpeg` |
+
+</details>
+
+> **`av` debe ser `>= 14, < 17`.** `av 19` rompe faster-whisper con
+> `TypeError: open() got an unexpected keyword argument 'metadata_errors'`.
+> `requirements.txt` ya lo fija, y `check_environment.py` lo verifica.
+
+**Si ya tenés el modelo** en otro lado, no lo descargues de nuevo:
+
+```bash
+export WHISPER_MODEL=/ruta/al/modelo      # Windows: $env:WHISPER_MODEL="D:\models\..."
+```
 
 ---
 
-## Uso en cuatro comandos
+## Uso
 
-```powershell
-# 0. ¿el audio sirve? decodifica, tiene voz, duración plausible
-python _tools\verify_preflight.py <audio>
+```bash
+# 0. ¿el audio sirve? Decodifica, tiene voz, duración plausible.
+python _tools/verify_preflight.py <audio>
 
 # 1. crear la carpeta de la reunión
-.\scripts\new-meeting.ps1 -Reuniones ..\proyecto\01-REUNIONES -Tema "revision-features"
+python _tools/new_meeting.py --tema "revision-features"
 
-# 2. transcribir (en background: ~1,4 s de cómputo por segundo de audio)
-python _tools\transcribe.py _work\audio.wav _work\raw-2026-12-07.json
+# 2. normalizar y transcribir  (~1,4 s de cómputo por segundo de audio)
+ffmpeg -y -i <audio> -ac 1 -ar 16000 -c:a pcm_s16le _work/audio.wav
+python _tools/transcribe.py _work/audio.wav _work/raw-2026-01-15.json
 
-# 3. verificar todo de una vez — --raw es OBLIGATORIO
-python _tools\verify_pipeline.py ..\proyecto\01-REUNIONES\2026-12-07-revision-features `
-    --raw _work\raw-2026-12-07.json
+# 3. verificar TODO de una vez — --raw es obligatorio
+python _tools/verify_pipeline.py 01-REUNIONES/2026-01-15-revision-features \
+    --raw _work/raw-2026-01-15.json
+
+# 4. (opcional) entregable .docx desde resumen.md
+python _tools/build_docx.py 01-REUNIONES/2026-01-15-revision-features \
+    --raw _work/raw-2026-01-15.json
 ```
 
-Sin `--raw` la puerta única **rechaza** la invocación: un `OK` que no miró el audio es peor que
-ninguna verificación. Para verificar solo los `.md`, el escape explícito es `--docs-only`.
+Entre el paso 2 y el 3, **una persona** redacta `analisis.md` y `resumen.md`. El pipeline prepara
+el material; no decide qué importa.
 
-El método completo, etapa por etapa, con las lecciones medidas: **[PIPELINE.md](PIPELINE.md)**.
+### Probarlo sin grabar nada
+
+Hay un ejemplo completo con audio sintético y una reunión ficticia:
+
+```bash
+python examples/make_example_audio.py        # genera examples/audio-ejemplo.wav
+python _tools/verify_pipeline.py examples/reuniones/2026-01-15-inventario \
+    --raw examples/raw-ejemplo.json
+```
 
 ---
 
-## Configuración por workspace
+## Qué verifica `verify_pipeline.py`
 
-**Ninguna ruta a datos está en el código.** La precedencia es siempre:
+| Check | Falla si |
+|---|---|
+| Cobertura | menos del 85 % o algún hueco > 45 s |
+| Bucles | alguna racha de ≥ 3 segmentos idénticos |
+| Citas | alguna `[CITA HH:MM:SS]` no existe en la transcripción |
+| Promoción | `resumen.md` contiene algún término de `forbidden_terms` |
+| Pendientes | el análisis abre pendientes que no están en el registro |
+
+Códigos de salida: `0` OK · `1` falla · `2` uso incorrecto.
+
+**`--raw` es obligatorio.** Sin él, las dos verificaciones que miran el audio no corren y un `OK`
+no significaría nada; el script rechaza la invocación en vez de aprobar a medias. Para verificar
+solo los `.md`, el escape explícito es `--docs-only`.
+
+---
+
+## Configuración
+
+**Ninguna ruta a datos está en el código.** La precedencia es:
 
 ```
 flag de línea de comandos  >  variable de entorno  >  config local  >  default relativo al repo
 ```
 
-`pipeline.config.json` (versionado) trae los valores genéricos.
-`pipeline.config.local.json` (**no versionado**) guarda lo de cada workspace:
+`pipeline.config.local.json` (**no versionado**):
 
 ```json
 {
@@ -86,76 +143,68 @@ flag de línea de comandos  >  variable de entorno  >  config local  >  default 
   "model_dir": "D:\\models\\faster-whisper-medium",
   "pendientes_file": "auto",
   "output_dir": "auto",
-  "forbidden_terms": ["NombreDelCliente", "SectorLocal", "ProductoLocal"],
-  "subtitle_prefix": "Reunión — NombreDelProyecto",
-  "min_coverage": 0.85,
-  "max_gap_seconds": 45,
-  "max_repeat_run": 3
+  "forbidden_terms": ["NombreDelCliente", "SectorLocal"],
+  "subtitle_prefix": "Reunión — NombreDelProyecto"
 }
 ```
 
-### Rutas
-
 | Clave | Default | Qué es |
 |---|---|---|
-| `reuniones_dir` | no declarada | Dónde viven las carpetas de reunión. `new-meeting.ps1` la usa si no pasás `-Reuniones` |
-| `work_dir` | `<repo>/_work` | Temporales. `--raw` relativo se busca acá |
-| `model_dir` | `<repo>/_models/faster-whisper-medium` | El modelo de whisper |
-| `pendientes_file` | `auto` = `<reunión>/../_pendientes.md` | El registro de pendientes; podés fijar otra ruta |
-| `output_dir` | `auto` = carpeta de la reunión | Dónde escribe `build_docx.py` |
+| `reuniones_dir` | — | dónde viven las carpetas de reunión |
+| `work_dir` | `<repo>/_work` | temporales; `--raw` relativo se busca acá |
+| `model_dir` | `<repo>/_models/...` | el modelo de whisper |
+| `pendientes_file` | `auto` = `<reunión>/../_pendientes.md` | el registro de pendientes |
+| `output_dir` | `auto` = carpeta de la reunión | dónde escribe `build_docx.py` |
 
-Las rutas relativas se resuelven contra la raíz del repo.
+Variables equivalentes: `MEETING_REUNIONES_DIR`, `MEETING_WORK_DIR`, `WHISPER_MODEL`,
+`MEETING_PENDIENTES_FILE`, `MEETING_OUTPUT_DIR`, `MEETING_PIPELINE_CONFIG`.
 
-**Variables de entorno equivalentes** (útiles en CI, o para no tocar archivos):
-
-`MEETING_REUNIONES_DIR` · `MEETING_WORK_DIR` · `WHISPER_MODEL` · `MEETING_PENDIENTES_FILE` · `MEETING_OUTPUT_DIR`
-
-**Un proyecto que consume el pipeline** puede poner su propio `meeting-pipeline.config.json`
-en la raíz del proyecto: se lee antes que el del repo. También podés apuntar a un archivo
-arbitrario con `MEETING_PIPELINE_CONFIG`.
-
-```powershell
-# ver de dónde sale cada ruta y con qué precedencia
-python _tools\check_environment.py
-```
-
-```
-work_dir           D:\proyecto\_work                     ← config
-model_dir          D:\models\faster-whisper-medium       ← env WHISPER_MODEL
-reuniones_dir      D:\proyecto\01-REUNIONES              ← config
-pendientes_file    (auto: <reunion>/../_pendientes.md)   ← default
-```
-
-`forbidden_terms` es la prueba de promoción: el `resumen.md` no puede nombrar al cliente.
-Cada proyecto tiene los suyos; por eso **no viven en el código**.
+`python _tools/check_environment.py` imprime **de dónde sale cada ruta**.
 
 ---
 
-## Herramientas
+## Estructura
 
-| Script | Qué hace |
-|---|---|
-| `verify_pipeline.py` | **La puerta única.** Corre cobertura, bucles, citas, promoción y pendientes. `--raw` obligatorio. |
-| `check_environment.py` | ¿el entorno puede correr el pipeline? (versiones, ffmpeg, modelo) |
-| `verify_preflight.py` | ¿el audio sirve? Antes de invertir una hora transcribiendo. |
-| `transcribe.py` | audio → JSON de segmentos |
-| `verify_coverage.py` | ¿se perdió audio? |
-| `check_loops.py` | ¿hay texto inventado? |
-| `build_transcript.py` | JSON → `transcripcion.md` con bloque de timestamps para copiar |
-| `verify_meeting.py` | citas + promoción + pendientes |
-| `merge_gap.py` | fusiona un re-pase con offset exacto |
-| `find_quotes.py` | frase → timestamp exacto |
-| `flatten.py` | JSON → una línea por segmento, para leer |
-| `build_docx.py` | `resumen.md` → `entregable.docx` |
+```
+meeting-pipeline/
+├── PIPELINE.md          el método, etapa por etapa, con los casos medidos
+├── _tools/              los scripts
+├── _plantilla-carpeta/  el molde de una reunión
+└── examples/            audio sintético + reunión de ejemplo, verificable
+```
+
+Cada reunión son cinco archivos (más el `.docx` opcional):
+
+```
+AAAA-MM-DD-<tema>/
+├── README.md              ficha: fecha, duración, estado de cada etapa
+├── grabacion-AAAA-MM-DD.<ext>
+├── transcripcion.md       lo que se dijo       (inmutable)
+├── analisis.md            lo que se entendió   (organizado)
+├── resumen.md             lo que importa       (ejecutivo)
+└── entregable-*.docx      opcional, generado desde resumen.md
+```
 
 ---
 
-## Principios
+## Limitaciones conocidas
 
-1. **La transcripción no interpreta.** No corrige nombres, no completa frases, no agrupa.
-2. **Todo timestamp se copia, no se recuerda.** El bloque `<!-- TIMESTAMPS -->` existe para eso.
-3. **Toda afirmación lleva `[CITA HH:MM:SS]` o `[INFERENCIA]`.**
-4. **El pipeline no decide.** Prepara material; los tickets los crea una persona.
-5. **Nada se inventa.** Lo que el audio no dice queda como `[NO DICHO EN REUNIÓN]`.
-6. **No se atribuyen voces.** Sin diarización: asignar hablantes sería una inferencia.
-7. **El registro de pendientes es de cada workspace.** No se sincroniza entre proyectos.
+- **Sin atribución de voces.** No hay diarización: no consta quién dijo cada cosa. Asignar
+  hablantes sería una inferencia, y el pipeline las prohíbe.
+- **Solo CPU.** ~1,4 s de cómputo por segundo de audio con el modelo `medium`: un audio de
+  80 minutos tarda ~1 h 52 min en una máquina de 4 núcleos. Con GPU, bastante menos.
+- **El análisis y el resumen los redacta una persona.** El pipeline no los genera.
+- **Los `.docx` generados no incluyen índice ni numeración de páginas.**
+
+---
+
+## Contribuir
+
+Ver [CONTRIBUTING.md](CONTRIBUTING.md). Lo importante: correr `verify_pipeline.py` sobre
+`examples/` antes de abrir un PR, y no agregar nombres de clientes ni rutas absolutas.
+
+---
+
+## Licencia
+
+[MIT](LICENSE).

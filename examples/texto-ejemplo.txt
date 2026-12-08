@@ -1,0 +1,11 @@
+Bueno, arrancamos con la reunión de ejemplo.
+El objetivo de hoy es definir el flujo de inventario.
+Tenemos dos grupos de animales, uno de cien y otro de doscientos cincuenta.
+Cada tropa tiene que poder configurarse por rancho.
+El inventario se hace dos veces al año, antes del invierno y antes del verano.
+En cada inventario pesamos a todos los animales y reclasificamos.
+Yo propongo que el sistema calcule la ganancia diaria de peso.
+De acuerdo, y que avise cuando un grupo tenga más de treinta kilos de diferencia.
+Perfecto, entonces queda abierto si el peso se toma por muestreo o completo.
+Nos falta definir quién entrega los datos de prueba.
+Seguimos el próximo jueves. Gracias.

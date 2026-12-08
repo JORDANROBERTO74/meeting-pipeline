@@ -12,6 +12,7 @@ Exit code 0 = listo, 1 = algo falta o está mal versionado.
 """
 import importlib
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -76,13 +77,39 @@ def check_package(module: str, minimum: str | None, maximum: str | None) -> bool
     return True
 
 
+INSTALL_HINTS = {
+    "ffmpeg": {
+        "Windows": "winget install Gyan.FFmpeg    (o choco install ffmpeg)",
+        "Darwin": "brew install ffmpeg",
+        "Linux": "sudo apt install ffmpeg   (o dnf install ffmpeg)",
+    },
+}
+
+
 def check_binary(name: str) -> bool:
     path = shutil.which(name)
-    if path:
-        print(f"{OK} {name}: {path}")
-        return True
-    print(f"{BAD} {name}: no está en el PATH")
-    return False
+    if not path:
+        print(f"{BAD} {name}: no está en el PATH")
+        for hint in set(INSTALL_HINTS.get(name, {}).values()):
+            print(f"     {hint}")
+        return False
+
+    # Estar en el PATH no garantiza que ejecute (instalaciones rotas, wrappers).
+    try:
+        result = subprocess.run(
+            [path, "-version"], capture_output=True, text=True, timeout=15
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        print(f"{BAD} {name}: está en {path} pero no ejecuta")
+        return False
+
+    if result.returncode != 0:
+        print(f"{BAD} {name}: existe pero devuelve código {result.returncode}")
+        return False
+
+    version = (result.stdout or result.stderr or "").splitlines()[0][:60]
+    print(f"{OK} {name}: {version}")
+    return True
 
 
 def check_model() -> bool:
@@ -91,7 +118,8 @@ def check_model() -> bool:
 
     if not path.exists():
         print(f"{BAD} modelo: no existe {path}")
-        print("     corré scripts\\setup-model.ps1, o definí model_dir en la config / WHISPER_MODEL")
+        print("     python _tools/setup_model.py")
+        print("     (o definí model_dir en la config / WHISPER_MODEL)")
         return False
 
     if not model_bin.exists():
@@ -101,6 +129,7 @@ def check_model() -> bool:
     size_gb = model_bin.stat().st_size / 1e9
     if size_gb < 1:
         print(f"{BAD} modelo: model.bin pesa {size_gb:.2f} GB (descarga incompleta)")
+        print("     python _tools/setup_model.py   (borra el archivo y vuelve a bajar)")
         return False
 
     print(f"{OK} modelo: {path} ({size_gb:.2f} GB)")

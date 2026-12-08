@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "meeting-pipeline"
+version = "1.4.0"
+description = "Pipeline auditable para convertir grabaciones de reunión en documentos verificables"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "JORDANROBERTO74" }]
+keywords = ["transcription", "whisper", "meeting-notes", "verification", "auditability"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+]
+
+dependencies = [
+    "faster-whisper==1.2.1",
+    "av>=14,<17",
+    "python-docx>=1.1",
+]
+
+[project.urls]
+Homepage = "https://github.com/JORDANROBERTO74/meeting-pipeline"
+Issues = "https://github.com/JORDANROBERTO74/meeting-pipeline/issues"
+
+[tool.setuptools]
+package-dir = { "" = "_tools" }
+py-modules = [
+    "pipeline_config",
+    "transcribe",
+    "verify_coverage",
+    "check_loops",
+    "build_transcript",
+    "verify_meeting",
+    "verify_pipeline",
+    "merge_gap",
+    "find_quotes",
+    "flatten",
+    "build_docx",
+    "verify_preflight",
+    "check_environment",
+    "new_meeting",
+    "setup_model",
+]
