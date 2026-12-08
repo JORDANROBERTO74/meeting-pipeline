@@ -30,7 +30,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_loops  # noqa: E402
 import verify_coverage  # noqa: E402
 import verify_meeting  # noqa: E402
-from pipeline_config import load_config  # noqa: E402
+from pipeline_config import (  # noqa: E402
+    load_config,
+    resolve_pendientes,
+    resolve_raw,
+    resolve_work_dir,
+)
 
 WARN = "⚠ SALTADO"
 OK = "✅ OK"
@@ -151,7 +156,8 @@ def main() -> int:
         print("  Las dos verificaciones más importantes (¿se perdió audio? ¿hay texto")
         print("  inventado?) necesitan el raw.json. Sin ellas el OK no significa nada.")
         print("")
-        print("  Correcto:  verify_pipeline.py <carpeta> --raw _work\\raw-YYYY-MM-DD-final.json")
+        print("  Correcto:   verify_pipeline.py <carpeta> --raw <raw.json>")
+        print("              (--raw acepta ruta absoluta, o relativa a work_dir)")
         print("  Consciente: verify_pipeline.py <carpeta> --docs-only   (solo los .md)")
         return 2
 
@@ -160,7 +166,11 @@ def main() -> int:
         return 2
 
     config = load_config()
-    raw_path = Path(args.raw) if args.raw else None
+    raw_path = resolve_raw(args.raw, config) if args.raw else None
+    if raw_path and not raw_path.exists() and not args.docs_only:
+        print(f"USO INCORRECTO: no existe el raw: {raw_path}")
+        print(f"  Se buscó '{args.raw}' tal cual y dentro de work_dir ({resolve_work_dir(config)})")
+        return 2
 
     results: list[tuple[str, str, str, list[str]]] = []
 
@@ -177,7 +187,7 @@ def main() -> int:
         results.append(("Bucles", WARN, "docs-only", []))
 
     # 3, 4, 5 — dependen de los .md
-    pendientes = Path(args.pendientes) if args.pendientes else None
+    pendientes = resolve_pendientes(folder, config, args.pendientes)
     print("── verificaciones de documentos ──")
     doc_problems = verify_meeting.run(folder, pendientes, quiet=False)
     results.append(("Citas + ADR-001 + Pendientes", OK if not doc_problems else FAIL, "", doc_problems))

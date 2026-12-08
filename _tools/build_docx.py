@@ -30,7 +30,7 @@ from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pipeline_config import load_config  # noqa: E402
+from pipeline_config import load_config, resolve_output_dir  # noqa: E402
 
 CITA_LINK_RE = re.compile(r"\[CITA (\d{2}:\d{2}:\d{2})\]")
 CITA_RANGE_RE = re.compile(r"\[CITA (\d{2}:\d{2}:\d{2})\s*[–-]\s*(\d{2}:\d{2}:\d{2})\]")
@@ -187,7 +187,7 @@ def collect_transcript_anchors(transcript_path: Path) -> set[str]:
 
 # ── construcción del documento ──────────────────────────────────────────────
 
-def build(folder: Path) -> Path:
+def build(folder: Path, output_dir: str | None = None) -> Path:
     config = load_config()
     resumen = folder / "resumen.md"
     if not resumen.exists():
@@ -311,7 +311,8 @@ def build(folder: Path) -> Path:
             add_inline(paragraph, stripped, anchors)
         i += 1
 
-    out = folder / f"entregable-{folder.name[:10]}.docx"
+    out_dir = resolve_output_dir(folder, config, output_dir)
+    out = out_dir / f"entregable-{folder.name[:10]}.docx"
     doc.save(out)
     return out
 
@@ -335,7 +336,11 @@ def main() -> int:
     parser.add_argument("--raw", default=None)
     parser.add_argument("--pendientes", default=None)
     parser.add_argument("--force", action="store_true", help="genera aunque la verificación falle")
-    parser.add_argument("--out", default=None)
+    parser.add_argument(
+        "--out",
+        default=None,
+        help="carpeta de salida (default: output_dir de la config, o la carpeta de la reunión)",
+    )
     args = parser.parse_args()
 
     folder = Path(args.meeting_folder)
@@ -354,12 +359,7 @@ def main() -> int:
     if not passed:
         print("AVISO: la verificación falló pero se fuerza la generación (--force).\n")
 
-    out = build(folder)
-    if args.out:
-        target = Path(args.out)
-        out.replace(target)
-        out = target
-
+    out = build(folder, args.out)
     print(f"generado: {out}")
     return 0
 

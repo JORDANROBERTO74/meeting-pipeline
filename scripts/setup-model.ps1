@@ -1,21 +1,27 @@
 <#
 .SYNOPSIS
-    Descarga faster-whisper-medium a _models\ si no esta.
+    Descarga faster-whisper-medium al destino configurado, si no esta.
 
 .DESCRIPTION
     Usa curl y no el cliente de HuggingFace: el cliente se cuelga 30 minutos sin
     avanzar con CPU casi en cero (documentado en PIPELINE.md). curl es directo.
 
+    Destino, en orden: -Destino > $env:WHISPER_MODEL > model_dir de la config
+    > _models\ del repo.
+
     Idempotente: si model.bin ya existe y pesa mas de 1 GB, no hace nada.
 
 .EXAMPLE
     .\scripts\setup-model.ps1
-    .\scripts\setup-model.ps1 -Model large-v3
+
+.EXAMPLE
+    .\scripts\setup-model.ps1 -Destino "D:\models\faster-whisper-medium"
 #>
 [CmdletBinding()]
 param(
     [string]$Model = "medium",
-    [string]$Repo = "Systran/faster-whisper-medium"
+    [string]$Repo = "Systran/faster-whisper-medium",
+    [string]$Destino
 )
 
 $ErrorActionPreference = "Stop"
@@ -25,7 +31,37 @@ if ($Model -ne "medium") {
 }
 
 $root = Split-Path -Parent $PSScriptRoot
-$target = Join-Path $root "_models\faster-whisper-$Model"
+
+# Resolver el destino: flag > env > config > _models del repo
+if ([string]::IsNullOrWhiteSpace($Destino)) {
+    if ($env:WHISPER_MODEL) {
+        $Destino = $env:WHISPER_MODEL
+    } else {
+        foreach ($candidate in @(
+            (Join-Path (Get-Location) "meeting-pipeline.config.json"),
+            (Join-Path $root "pipeline.config.local.json"),
+            (Join-Path $root "meeting-pipeline.config.json")
+        )) {
+            if ($candidate -and (Test-Path -LiteralPath $candidate)) {
+                try {
+                    $config = Get-Content -LiteralPath $candidate -Raw -Encoding utf8 | ConvertFrom-Json
+                    if ($config.model_dir) { $Destino = $config.model_dir; break }
+                } catch { }
+            }
+        }
+    }
+}
+
+if ([string]::IsNullOrWhiteSpace($Destino)) {
+    $Destino = Join-Path $root "_models\faster-whisper-$Model"
+}
+
+# Ruta relativa -> contra la raiz del repo
+if (-not [System.IO.Path]::IsPathRooted($Destino)) {
+    $Destino = Join-Path $root $Destino
+}
+
+$target = $Destino
 $modelFile = Join-Path $target "model.bin"
 
 Write-Host "Modelo : $Repo"

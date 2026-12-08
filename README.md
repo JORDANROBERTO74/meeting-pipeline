@@ -70,17 +70,60 @@ El método completo, etapa por etapa, con las lecciones medidas: **[PIPELINE.md]
 
 ## Configuración por workspace
 
-El repo trae valores genéricos en `pipeline.config.json`. Lo específico de cada proyecto va en
-`pipeline.config.local.json` (**no versionado**):
+**Ninguna ruta a datos está en el código.** La precedencia es siempre:
+
+```
+flag de línea de comandos  >  variable de entorno  >  config local  >  default relativo al repo
+```
+
+`pipeline.config.json` (versionado) trae los valores genéricos.
+`pipeline.config.local.json` (**no versionado**) guarda lo de cada workspace:
 
 ```json
 {
+  "reuniones_dir": "D:\\proyecto\\01-REUNIONES",
+  "work_dir": "D:\\proyecto\\_work",
+  "model_dir": "D:\\models\\faster-whisper-medium",
+  "pendientes_file": "auto",
+  "output_dir": "auto",
   "forbidden_terms": ["NombreDelCliente", "SectorLocal", "ProductoLocal"],
   "subtitle_prefix": "Reunión — NombreDelProyecto",
   "min_coverage": 0.85,
   "max_gap_seconds": 45,
   "max_repeat_run": 3
 }
+```
+
+### Rutas
+
+| Clave | Default | Qué es |
+|---|---|---|
+| `reuniones_dir` | no declarada | Dónde viven las carpetas de reunión. `new-meeting.ps1` la usa si no pasás `-Reuniones` |
+| `work_dir` | `<repo>/_work` | Temporales. `--raw` relativo se busca acá |
+| `model_dir` | `<repo>/_models/faster-whisper-medium` | El modelo de whisper |
+| `pendientes_file` | `auto` = `<reunión>/../_pendientes.md` | El registro de pendientes; podés fijar otra ruta |
+| `output_dir` | `auto` = carpeta de la reunión | Dónde escribe `build_docx.py` |
+
+Las rutas relativas se resuelven contra la raíz del repo.
+
+**Variables de entorno equivalentes** (útiles en CI, o para no tocar archivos):
+
+`MEETING_REUNIONES_DIR` · `MEETING_WORK_DIR` · `WHISPER_MODEL` · `MEETING_PENDIENTES_FILE` · `MEETING_OUTPUT_DIR`
+
+**Un proyecto que consume el pipeline** puede poner su propio `meeting-pipeline.config.json`
+en la raíz del proyecto: se lee antes que el del repo. También podés apuntar a un archivo
+arbitrario con `MEETING_PIPELINE_CONFIG`.
+
+```powershell
+# ver de dónde sale cada ruta y con qué precedencia
+python _tools\check_environment.py
+```
+
+```
+work_dir           D:\proyecto\_work                     ← config
+model_dir          D:\models\faster-whisper-medium       ← env WHISPER_MODEL
+reuniones_dir      D:\proyecto\01-REUNIONES              ← config
+pendientes_file    (auto: <reunion>/../_pendientes.md)   ← default
 ```
 
 `forbidden_terms` es la prueba de promoción: el `resumen.md` no puede nombrar al cliente.

@@ -6,7 +6,8 @@ Usage:
 Model resolution, in order:
     1. explicit <model_path> argument
     2. WHISPER_MODEL environment variable
-    3. _models/faster-whisper-medium, relative to this repo
+    3. model_dir in pipeline.config.local.json
+    4. _models/faster-whisper-medium, relative to this repo
 
 device = cpu, compute_type = int8, language from pipeline.config.json
 """

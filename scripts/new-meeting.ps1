@@ -10,15 +10,20 @@
     Minusculas, con guiones, sin acentos. Copia los cuatro .md de la plantilla y
     reemplaza los placeholders FECHA y TEMA.
 
-    Si la carpeta de ese dia ya existe, agrega el sufijo -2, -3... automaticamente.
+    Si no se pasa -Reuniones, se usa `reuniones_dir` de la config del workspace
+    (pipeline.config.local.json o meeting-pipeline.config.json).
+    Si tampoco esta declarado, se usa <cwd>\01-REUNIONES.
 
 .EXAMPLE
-    .\scripts\new-meeting.ps1 -Reuniones "E:\intelranch\01-REUNIONES" -Tema "revision-features-fase-2"
+    # con reuniones_dir declarado en la config
+    .\scripts\new-meeting.ps1 -Tema "revision-features"
+
+.EXAMPLE
+    # ruta explicita, sin tocar la config
     .\scripts\new-meeting.ps1 -Reuniones ".\01-REUNIONES" -Tema "reunion-1" -Fecha "2026-12-07"
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)]
     [string]$Reuniones,
 
     [string]$Tema = "reunion-1",
@@ -35,6 +40,34 @@ $template = Join-Path $root "_plantilla-carpeta"
 
 if (-not (Test-Path -LiteralPath $template)) {
     throw "No existe la plantilla en $template"
+}
+
+# Resolver la carpeta de reuniones: flag > config del proyecto > config del repo > <cwd>\01-REUNIONES
+if ([string]::IsNullOrWhiteSpace($Reuniones)) {
+    # La config del directorio de trabajo manda sobre la del repo: es la del proyecto
+    # que esta consumiendo el pipeline.
+    $candidates = @(
+        (Join-Path (Get-Location) "meeting-pipeline.config.json"),
+        (Join-Path $root "pipeline.config.local.json"),
+        (Join-Path $root "meeting-pipeline.config.json")
+    )
+    if ($env:MEETING_PIPELINE_CONFIG) { $candidates = @($env:MEETING_PIPELINE_CONFIG) + $candidates }
+
+    foreach ($candidate in $candidates) {
+        if (-not $candidate -or -not (Test-Path -LiteralPath $candidate)) { continue }
+        try {
+            $config = Get-Content -LiteralPath $candidate -Raw -Encoding utf8 | ConvertFrom-Json
+        } catch {
+            Write-Warning "No se pudo leer $candidate : $_"
+            continue
+        }
+        if ($config.reuniones_dir) { $Reuniones = $config.reuniones_dir; break }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($Reuniones)) {
+        $Reuniones = Join-Path (Get-Location) "01-REUNIONES"
+        Write-Host "reuniones_dir no declarado; usando $Reuniones" -ForegroundColor Yellow
+    }
 }
 
 # Normalizar el tema: minusculas, sin acentos, solo [a-z0-9-]

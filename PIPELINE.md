@@ -3,10 +3,47 @@
 Cómo entra un audio y termina convertido en un resumen ejecutivo auditable y, opcionalmente,
 en un documento entregable.
 
-**Versión 1.3** · Probado con: reuniones del 03/12/2026 (31 min) y 07/12/2026 (80 min)
+**Versión 1.4** · Probado con: reuniones del 03/12/2026 (31 min) y 07/12/2026 (80 min)
 
 > Este repo es **portable**: no contiene rutas absolutas ni nombres de clientes.
 > Lo específico de cada proyecto va en `pipeline.config.local.json` del workspace que lo use.
+
+---
+
+## Rutas: nada hardcodeado
+
+Ninguna ruta a datos está en el código. La precedencia es siempre:
+
+```
+flag de línea de comandos  >  variable de entorno  >  config local  >  default relativo al repo
+```
+
+| Clave en la config | Variable de entorno | Default |
+|---|---|---|
+| `reuniones_dir` | `MEETING_REUNIONES_DIR` | no declarada (hay que pasarla) |
+| `work_dir` | `MEETING_WORK_DIR` | `<repo>/_work` |
+| `model_dir` | `WHISPER_MODEL` | `<repo>/_models/faster-whisper-medium` |
+| `pendientes_file` | `MEETING_PENDIENTES_FILE` | `auto` = `<reunión>/../_pendientes.md` |
+| `output_dir` | `MEETING_OUTPUT_DIR` | `auto` = carpeta de la reunión |
+
+**Un proyecto que consume el pipeline** pone su `meeting-pipeline.config.json` en su raíz y
+se lee antes que el del repo. `MEETING_PIPELINE_CONFIG` apunta a un archivo arbitrario.
+
+**El registro de pendientes es del workspace.** No se sincroniza entre proyectos: dos agentes
+escribiendo el mismo P-NN en dos lugares distintos es un problema que no querés tener.
+`"auto"` lo resuelve junto a las reuniones, que es el único lugar donde no puede apuntar mal.
+
+### Qué pide el agente y qué está en configuración
+
+| Dato | Dónde |
+|---|---|
+| Rutas, modelo, términos prohibidos | **configuración**, se declara una vez por workspace |
+| Tema de la reunión | **lo pide el agente**: de ahí sale el nombre de la carpeta |
+| Tipo (requerimientos / seguimiento / revisión) | **lo pide el agente**: va en el `README.md`, no está en el audio |
+| Asistentes | **lo pide el agente**: sin diarización no se pueden deducir |
+
+Las rutas **no** se piden en cada corrida: un job de transcripción dura ~2 h en background y una
+ruta que vive en la conversación se pierde con cualquier reconexión. El contexto de la reunión, sí.
 
 ---
 
@@ -486,3 +523,4 @@ Códigos: `0` OK (o OK parcial con `--docs-only`), `1` falla, `2` uso incorrecto
 | 1.1 | 04/12/2026 | Calibración del umbral de cobertura; formato `HH:MM:SS`; `verify_meeting.py`. |
 | 1.2 | 07/12/2026 | **Bucles de alucinación** como verificación obligatoria; `verify_pipeline.py` como puerta única; `-c copy` → `pcm_s16le`; pase en background y costo real medido; etapa `.docx`; configuración por workspace; repo portable sin rutas ni nombres de cliente. |
 | 1.3 | 07/12/2026 | **`--raw` obligatorio** en la puerta única (`--docs-only` como escape explícito); `verify_preflight.py` con criterio de **voz**, no de vocabulario; `check_environment.py`; el prevuelo deja de ser manual. |
+| 1.4 | 07/12/2026 | **Rutas totalmente variables**: `reuniones_dir`, `work_dir`, `model_dir`, `pendientes_file`, `output_dir` en configuración, con precedencia flag > entorno > config > default. `check_environment.py` muestra de dónde sale cada ruta. Se distingue qué pide el agente (tema, tipo, asistentes) de lo que se configura una vez. |

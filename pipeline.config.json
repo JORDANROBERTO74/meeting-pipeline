@@ -5,5 +5,10 @@
   "max_repeat_run": 3,
   "preflight_min_words": 15,
   "forbidden_terms": [],
-  "subtitle_prefix": "Reunión"
+  "subtitle_prefix": "Reunión",
+  "reuniones_dir": "",
+  "work_dir": "",
+  "model_dir": "",
+  "pendientes_file": "auto",
+  "output_dir": "auto"
 }

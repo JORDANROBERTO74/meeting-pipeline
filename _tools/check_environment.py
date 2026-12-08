@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pipeline_config import resolve_model_path  # noqa: E402
+from pipeline_config import describe_paths, resolve_model_path  # noqa: E402
 
 OK = "✅"
 BAD = "❌"
@@ -89,12 +89,9 @@ def check_model() -> bool:
     path = resolve_model_path()
     model_bin = path / "model.bin"
 
-    if "WHISPER_MODEL" in __import__("os").environ:
-        print(f"{OK} WHISPER_MODEL = {path}")
-
     if not path.exists():
         print(f"{BAD} modelo: no existe {path}")
-        print("     corré scripts\\setup-model.ps1, o definí WHISPER_MODEL")
+        print("     corré scripts\\setup-model.ps1, o definí model_dir en la config / WHISPER_MODEL")
         return False
 
     if not model_bin.exists():
@@ -106,8 +103,16 @@ def check_model() -> bool:
         print(f"{BAD} modelo: model.bin pesa {size_gb:.2f} GB (descarga incompleta)")
         return False
 
-    print(f"{OK} modelo: {path.name} ({size_gb:.2f} GB)")
+    print(f"{OK} modelo: {path} ({size_gb:.2f} GB)")
     return True
+
+
+def show_paths() -> None:
+    """De dónde sale cada ruta: flag, variable de entorno, config o default."""
+    print("\nRutas resueltas\n" + "-" * 50)
+    for key, value, origin in describe_paths():
+        print(f"  {key:<18} {value}")
+        print(f"  {'':<18} ← {origin}")
 
 
 def main() -> int:
@@ -116,6 +121,8 @@ def main() -> int:
     results += [check_package(m, lo, hi) for m, (lo, hi) in REQUIRED.items()]
     results += [check_binary(b) for b in BINARIES]
     results.append(check_model())
+
+    show_paths()
 
     print("-" * 50)
     if all(results):

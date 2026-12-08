@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pipeline_config import load_config  # noqa: E402
+from pipeline_config import load_config, resolve_pendientes  # noqa: E402
 
 CITA_RE = re.compile(r"\[CITA (\d{2}:\d{2}:\d{2})\]")
 RANGE_CITA_RE = re.compile(r"\[CITA \d{2}:\d{2}:\d{2}(?: – | – |-)\d{2}:\d{2}:\d{2}\]")
@@ -134,9 +134,10 @@ def run(folder: Path, pendientes: Path | None = None, quiet: bool = False) -> li
     config = load_config()
     forbidden = config.get("forbidden_terms") or []
 
-    if pendientes is None:
-        candidate = folder.parent / "_pendientes.md"
-        pendientes = candidate if candidate.exists() else None
+    # "auto" (default) = <reunion>/../_pendientes.md; la config puede fijar otra ruta.
+    pendientes = resolve_pendientes(folder, config, pendientes) if pendientes is None else Path(pendientes)
+    if not pendientes.exists():
+        pendientes = None
 
     out("Citas:")
     problems = check_citations(folder, read(transcript_path))
