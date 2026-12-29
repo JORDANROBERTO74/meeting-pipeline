@@ -28,6 +28,12 @@ dist/
 pipeline.config.local.json
 meeting-pipeline.config.json
 
+# Secretos locales (API keys)
+.env
+.env.txt
+.env.local
+.env.*.local
+
 # Sistema operativo / editores
 .DS_Store
 Thumbs.db

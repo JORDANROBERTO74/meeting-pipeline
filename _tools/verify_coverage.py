@@ -1,15 +1,18 @@
-"""Verify that a transcription covers the whole audio.
+"""Verify that a transcription covers the whole audio (or all detected speech).
 
 Whisper can silently skip stretches of audio. This checks the union of the
-segments against the real duration and reports gaps longer than max-gap.
+segments against the real duration, or against the speech intervals detected by
+Silero VAD when the raw includes ``speech_vad`` (proveedor Groq).
 
-The real signal is NOT a high coverage number: the model leaves small gaps at
-every pause between phrases (1-15 s each). Those are silence, not lost content.
-The signal is a SINGLE LARGE gap, which is what happened on 2026-12-03 (Whisper
-dropped 5 minutes in one piece). Hence the defaults: coverage 85 %, max-gap 45 s.
+Why the VAD basis: Groq devuelve el fin de cada frase, no rellena las pausas.
+Medir contra la duración total penalizaría el silencio y obligaría a inflar los
+``end``. Con ``speech_vad`` la cobertura mide exactamente "¿falta habla?".
+Los raw legados sin ``speech_vad`` siguen usando duración total, sin cambios.
 
-Coverage is only ONE of two transparencies: it says where audio is missing.
-It says nothing about where the text is fake — for that, see check_loops.py.
+The real signal is NOT a high coverage number by itself: the model leaves small
+gaps at every pause between phrases. The signal is a SINGLE LARGE gap, which is
+what happened on 2026-12-03 (Whisper dropped 5 minutes in one piece). Hence the
+defaults below: coverage 85 %, max-gap 45 s.
 
 Usage:
     python verify_coverage.py <raw.json> [--min-coverage 0.85] [--max-gap 45] [--json]
@@ -30,15 +33,20 @@ def hhmmss(value: float) -> str:
     return f"{value // 3600:02d}:{(value % 3600) // 60:02d}:{value % 60:02d}"
 
 
-def analyze(data: dict, min_coverage: float, max_gap: float) -> dict:
-    """Calcula cobertura y huecos. Devuelve un dict listo para imprimir o serializar."""
-    duration = float(data["duration"])
-    segments = sorted(data["segments"], key=lambda s: s["start"])
-    if not segments:
-        return {"empty": True, "duration": duration}
+def _merge(intervals: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    cleaned = sorted((float(a), float(b)) for a, b in intervals if float(b) > float(a))
+    merged: list[list[float]] = []
+    for a, b in cleaned:
+        if not merged or a > merged[-1][1] + 1e-6:
+            merged.append([a, b])
+        else:
+            merged[-1][1] = max(merged[-1][1], b)
+    return [(a, b) for a, b in merged]
 
+
+def _span_analysis(duration: float, segments: list[dict]) -> tuple[float, list[tuple[float, float, float]]]:
     covered = 0.0
-    gaps = []
+    gaps: list[tuple[float, float, float]] = []
     cursor = 0.0
     for seg in segments:
         if seg["start"] > cursor:
@@ -52,11 +60,93 @@ def analyze(data: dict, min_coverage: float, max_gap: float) -> dict:
         gap = duration - cursor
         if gap > 0.5:
             gaps.append((cursor, duration, gap))
+    return covered, gaps
 
-    coverage = covered / duration if duration else 0.0
+
+def _speech_analysis(
+    duration: float, segments: list[dict], speech_raw
+) -> tuple[list[tuple[float, float]], float, list[tuple[float, float, float]]]:
+    speech: list[tuple[float, float]] = []
+    if isinstance(speech_raw, list):
+        for item in speech_raw:
+            try:
+                a, b = float(item[0]), float(item[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            a, b = max(0.0, a), min(duration, b)
+            if b > a:
+                speech.append((a, b))
+    speech = _merge(speech)
+    if not speech:
+        return [], 0.0, []
+
+    seg_intervals: list[tuple[float, float]] = []
+    for seg in segments:
+        a, b = max(0.0, float(seg["start"])), min(duration, float(seg["end"]))
+        if b > a:
+            seg_intervals.append((a, b))
+    seg_intervals = _merge(seg_intervals)
+
+    # Intersección habla ∩ segmentos, para cubrir correctamente solapamientos.
+    pieces: list[tuple[float, float]] = []
+    for s, e in seg_intervals:
+        for a, b in speech:
+            lo, hi = max(s, a), min(e, b)
+            if hi > lo:
+                pieces.append((lo, hi))
+    covered_intervals = _merge(pieces)
+    total_speech = sum(b - a for a, b in speech)
+    covered = sum(b - a for a, b in covered_intervals)
+
+    gaps: list[tuple[float, float, float]] = []
+    for a, b in speech:
+        cursor = a
+        for s, e in covered_intervals:
+            if e <= cursor or s >= b:
+                continue
+            if s > cursor:
+                gap = s - cursor
+                if gap > 0.5:
+                    gaps.append((cursor, s, gap))
+            cursor = max(cursor, e)
+            if cursor >= b:
+                break
+        if cursor < b:
+            gap = b - cursor
+            if gap > 0.5:
+                gaps.append((cursor, b, gap))
+
+    return speech, covered, gaps
+
+
+def analyze(data: dict, min_coverage: float, max_gap: float) -> dict:
+    """Calcula cobertura y huecos. Devuelve un dict listo para imprimir o serializar.
+
+    Si el raw trae ``speech_vad`` la base es el habla detectada por VAD; si no,
+    la duración total (compatibilidad con raw de faster-whisper y ejemplos).
+    """
+    duration = float(data["duration"])
+    segments = sorted(data["segments"], key=lambda s: s["start"])
+    if not segments:
+        return {"empty": True, "duration": duration}
+
+    span_covered, span_gaps = _span_analysis(duration, segments)
+    span_coverage = span_covered / duration if duration else 0.0
+
+    has_vad = "speech_vad" in data and isinstance(data.get("speech_vad"), list)
+    if has_vad:
+        speech, covered, gaps = _speech_analysis(duration, segments, data.get("speech_vad"))
+        total_speech = sum(b - a for a, b in speech)
+        coverage = covered / total_speech if total_speech else 0.0
+        basis = "vad"
+    else:
+        gaps = span_gaps
+        coverage = span_coverage
+        total_speech = None
+        basis = "duration"
+
     big_gaps = [g for g in gaps if g[2] > max_gap]
-
-    return {
+    result = {
         "empty": False,
         "duration": duration,
         "segments": len(segments),
@@ -66,7 +156,12 @@ def analyze(data: dict, min_coverage: float, max_gap: float) -> dict:
         "gaps": gaps,
         "big_gaps": big_gaps,
         "ok": coverage >= min_coverage and not big_gaps,
+        "basis": basis,
+        "span_coverage": span_coverage,
     }
+    if total_speech is not None:
+        result["speech_seconds"] = total_speech
+    return result
 
 
 def main() -> int:
@@ -103,9 +198,19 @@ def main() -> int:
         return 0 if result["ok"] else 1
 
     if not args.quiet:
+        basis_label = (
+            f"habla detectada por VAD ({result.get('speech_seconds', 0):.2f}s)"
+            if result.get("basis") == "vad"
+            else "duración total del audio"
+        )
         print(f"duración      : {hhmmss(result['duration'])}")
         print(f"segmentos     : {result['segments']}")
-        print(f"cobertura     : {result['coverage']:.2%} (mínimo {min_coverage:.0%})")
+        print(f"base          : {basis_label}")
+        if result.get("basis") == "vad":
+            print(f"cobertura VAD : {result['coverage']:.2%} (mínimo {min_coverage:.0%})")
+            print(f"span (info)   : {result.get('span_coverage', 0):.2%} sobre duración total")
+        else:
+            print(f"cobertura     : {result['coverage']:.2%} (mínimo {min_coverage:.0%})")
         print(f"huecos > 0.5s : {len(result['gaps'])}")
         print(f"huecos > {max_gap:.0f}s : {len(result['big_gaps'])}")
         if result["gaps"] and not args.quiet:

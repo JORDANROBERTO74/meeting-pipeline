@@ -28,7 +28,11 @@ import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pipeline_config import load_config, resolve_model_path  # noqa: E402
+from pipeline_config import (  # noqa: E402
+    load_config,
+    resolve_model_path,
+    resolve_transcription_provider,
+)
 
 # Vocabulario por defecto: ganadería en español. Se sobreescribe con --domain
 # o con "domain_terms" en pipeline.config.json.
@@ -112,6 +116,27 @@ def smoke_transcribe(wav: Path, model_name: str, language: str) -> str:
     return " ".join(seg.text.strip() for seg in segments)
 
 
+def smoke_transcribe_groq(wav: Path, language: str, config: dict, env_file: str | None) -> str:
+    """Transcribe la muestra con Groq usando el mismo cliente que el pase real."""
+    from transcribe_groq import GroqError, load_api_key, post_audio
+    from pipeline_config import resolve_groq_setting
+
+    try:
+        payload = post_audio(
+            wav,
+            key=load_api_key(env_file),
+            api_url=resolve_groq_setting("groq_api_url", config),
+            model=resolve_groq_setting("groq_model", config),
+            language=language,
+            response_format="json",
+            timeout_s=180,
+            verbose=False,
+        )
+    except GroqError as exc:
+        raise RuntimeError(str(exc)) from exc
+    return str(payload.get("text") or "").strip()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("audio")
@@ -129,10 +154,19 @@ def main() -> int:
         help="palabras mínimas en la muestra para considerar que hay voz (default: config o 15)",
     )
     parser.add_argument("--no-smoke", action="store_true", help="solo verificar decodificación")
+    parser.add_argument("--provider", choices=["local", "groq"], default=None,
+                        help="proveedor del smoke test (default: el de la config)")
+    parser.add_argument("--env-file", default=None,
+                        help="archivo con GROQ_API_KEY (solo proveedor groq)")
     args = parser.parse_args()
 
     audio = Path(args.audio)
     config = load_config()
+    try:
+        provider = resolve_transcription_provider(config, args.provider)
+    except SystemExit as exc:
+        print(f"ERROR: {exc}")
+        return 2
     language = config.get("language", "es")
     min_words = args.min_words if args.min_words is not None else int(config.get("preflight_min_words", 15))
 
@@ -176,8 +210,12 @@ def main() -> int:
             print("\nFALLA: no se pudo extraer la muestra de prevuelo")
             return 1
 
-        print(f"smoke   : transcribiendo {args.seconds} s con '{args.model}' ...")
-        text = smoke_transcribe(work, args.model, language)
+        if provider == "groq":
+            print(f"smoke   : transcribiendo {args.seconds} s con Groq ...")
+            text = smoke_transcribe_groq(work, language, config, args.env_file)
+        else:
+            print(f"smoke   : transcribiendo {args.seconds} s con '{args.model}' ...")
+            text = smoke_transcribe(work, args.model, language)
     except Exception as exc:  # el modelo puede no estar disponible
         print(f"\nAVISO: smoke test no ejecutado ({type(exc).__name__}: {exc})")
         print("RESULTADO: OK PARCIAL — decodifica, pero no se validó el contenido")

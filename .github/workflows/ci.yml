@@ -1,4 +1,4 @@
-﻿name: CI
+name: CI
 
 on:
   push:
@@ -40,6 +40,9 @@ jobs:
 
       - name: Compilar todos los módulos
         run: python -m compileall -q _tools examples
+
+      - name: Pruebas offline del proveedor Groq y cobertura VAD
+        run: python -m unittest discover -s tests -v
 
       - name: check_environment falla sin modelo (mensaje claro, no traceback)
         run: |

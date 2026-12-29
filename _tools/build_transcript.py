@@ -34,7 +34,8 @@ def build(data: dict, header: str = "", block_minutes: int = 5) -> str:
 
     lines.append("## Transcripción completa")
     lines.append("")
-    lines.append(f"*{len(data['segments'])} segmentos · duración {hhmmss(duration)} · modelo medium · CPU int8*")
+    model_label = data.get("model_label") or "medium · CPU int8"
+    lines.append(f"*{len(data['segments'])} segmentos · duración {hhmmss(duration)} · modelo {model_label}*")
     lines.append("")
     lines.append("> Timestamp = inicio del segmento. **No se corrigió ni se completó nada por inferencia.**")
 

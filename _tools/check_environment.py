@@ -6,10 +6,11 @@ El caso que motivó esto: `av 19` rompe faster-whisper con
 nada lo verifica hasta que falla la transcripción, cuarenta minutos después.
 
 Usage:
-    python check_environment.py
+    python check_environment.py [--provider local|groq]
 
 Exit code 0 = listo, 1 = algo falta o está mal versionado.
 """
+import argparse
 import importlib
 import shutil
 import subprocess
@@ -17,7 +18,12 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pipeline_config import describe_paths, resolve_model_path  # noqa: E402
+from pipeline_config import (  # noqa: E402
+    describe_paths,
+    load_config,
+    resolve_model_path,
+    resolve_transcription_provider,
+)
 
 OK = "✅"
 BAD = "❌"
@@ -26,6 +32,7 @@ WARN = "⚠️ "
 REQUIRED = {
     "faster_whisper": ("1.2.1", None),
     "av": ("14", "17"),
+    "requests": ("2.31", "3"),
     "docx": (None, None),
     "ctranslate2": (None, None),
 }
@@ -136,6 +143,23 @@ def check_model() -> bool:
     return True
 
 
+def check_groq_key() -> bool:
+    """Solo verifica que haya una key; nunca imprime su valor."""
+    try:
+        from transcribe_groq import GroqError, load_api_key
+    except ImportError as exc:
+        print(f"{BAD} Groq: no se pudo importar el cliente ({exc})")
+        return False
+    try:
+        load_api_key(None)
+    except GroqError:
+        print(f"{BAD} GROQ_API_KEY: no encontrada")
+        print("     definila en el entorno, en .env/.env.txt del cwd, o usá --env-file al transcribir")
+        return False
+    print(f"{OK} GROQ_API_KEY: presente (valor oculto)")
+    return True
+
+
 def show_paths() -> None:
     """De dónde sale cada ruta: flag, variable de entorno, config o default."""
     print("\nRutas resueltas\n" + "-" * 50)
@@ -145,11 +169,25 @@ def show_paths() -> None:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--provider", choices=["local", "groq"], default=None)
+    args = parser.parse_args()
+    config = load_config()
+    try:
+        provider = resolve_transcription_provider(config, args.provider)
+    except SystemExit as exc:
+        print(f"ERROR: {exc}")
+        return 2
+
     print("Entorno del pipeline\n" + "-" * 50)
+    print(f"Proveedor de transcripción: {provider}")
     results = [check_python()]
     results += [check_package(m, lo, hi) for m, (lo, hi) in REQUIRED.items()]
     results += [check_binary(b) for b in BINARIES]
-    results.append(check_model())
+    if provider == "groq":
+        results.append(check_groq_key())
+    else:
+        results.append(check_model())
 
     show_paths()
 

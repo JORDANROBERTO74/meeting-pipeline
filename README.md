@@ -6,9 +6,9 @@
 Pipeline auditable para convertir una grabación de reunión en documentos verificables:
 transcripción, análisis, resumen ejecutivo y, opcionalmente, un `.docx` entregable.
 
-El valor no está en transcribir —eso lo hace [faster-whisper](https://github.com/SYSTRAN/faster-whisper)—
-sino en que **cada documento se pueda verificar contra el audio**, y en que las fallas silenciosas
-de Whisper se detecten antes de publicar.
+El valor no está en transcribir —eso lo hace [faster-whisper](https://github.com/SYSTRAN/faster-whisper)
+en local o Groq en la nube— sino en que **cada documento se pueda verificar contra el audio**, y en
+que las fallas silenciosas de Whisper se detecten antes de publicar.
 
 ---
 
@@ -69,6 +69,30 @@ python _tools/check_environment.py    # ¿está todo listo?
 export WHISPER_MODEL=/ruta/al/modelo      # Windows: $env:WHISPER_MODEL="D:\models\..."
 ```
 
+### Proveedores de transcripción
+
+El repo es portable y su proveedor por defecto es **local** (`faster-whisper`, sin salir del
+equipo). Un workspace puede elegir **Groq** —Whisper hospedado— en su configuración local:
+
+```json
+{
+  "transcription_provider": "groq",
+  "groq_model": "whisper-large-v3-turbo"
+}
+```
+
+También se puede forzar por invocación con `--provider groq` o con la variable
+`MEETING_TRANSCRIPTION_PROVIDER=groq`. La API key se lee de `GROQ_API_KEY` o de un archivo
+`--env-file`; **nunca se imprime ni se versiona**. `.env`, `.env.txt`, `.env.local` están ignorados.
+
+> **Privacidad:** al usar Groq el audio se envía a un tercero. No lo uses con grabaciones
+> confidenciales sin autorización explícita; para ésas queda el proveedor local.
+
+Con `transcription_provider: "groq"`, `check_environment.py` no exige el modelo local (sí las
+dependencias de VAD, ffmpeg, `requests` y la key). Límites del free tier al 2026-12: 25 MB por
+archivo, 20 requests/minuto, 2 000/día, 7 200 s de audio/hora y 28 800 s/día. Se pueden cambiar si
+Groq los actualiza.
+
 ---
 
 ## Uso
@@ -76,13 +100,18 @@ export WHISPER_MODEL=/ruta/al/modelo      # Windows: $env:WHISPER_MODEL="D:\mode
 ```bash
 # 0. ¿el audio sirve? Decodifica, tiene voz, duración plausible.
 python _tools/verify_preflight.py <audio>
+# con Groq: python _tools/verify_preflight.py <audio> --provider groq
 
 # 1. crear la carpeta de la reunión
 python _tools/new_meeting.py --tema "revision-features"
 
-# 2. normalizar y transcribir  (~1,4 s de cómputo por segundo de audio)
+# 2a. LOCAL: normalizar y transcribir (~1,4 s de cómputo por segundo de audio)
 ffmpeg -y -i <audio> -ac 1 -ar 16000 -c:a pcm_s16le _work/audio.wav
 python _tools/transcribe.py _work/audio.wav _work/raw-2026-01-15.json
+
+# 2b. GROQ: pasar el archivo original (m4a/mp4/mp3/...); si pesa más de 25 MB se
+#     trocea automáticamente. Requiere GROQ_API_KEY.
+python _tools/transcribe.py grabacion-2026-01-15.m4a _work/raw-2026-01-15.json --provider groq
 
 # 3. verificar TODO de una vez — --raw es obligatorio
 python _tools/verify_pipeline.py 01-REUNIONES/2026-01-15-revision-features \
@@ -120,6 +149,10 @@ python _tools/verify_pipeline.py examples/reuniones/2026-01-15-inventario \
 
 Códigos de salida: `0` OK · `1` falla · `2` uso incorrecto.
 
+Si el raw trae `speech_vad` (proveedor Groq), la cobertura se mide contra el **habla detectada
+por Silero VAD**, no contra las pausas. Los raw locales o legados sin `speech_vad` se siguen
+midiendo contra la duración total.
+
 **`--raw` es obligatorio.** Sin él, las dos verificaciones que miran el audio no corren y un `OK`
 no significaría nada; el script rechaza la invocación en vez de aprobar a medias. Para verificar
 solo los `.md`, el escape explícito es `--docs-only`.
@@ -155,9 +188,17 @@ flag de línea de comandos  >  variable de entorno  >  config local  >  default 
 | `model_dir` | `<repo>/_models/...` | el modelo de whisper |
 | `pendientes_file` | `auto` = `<reunión>/../_pendientes.md` | el registro de pendientes |
 | `output_dir` | `auto` = carpeta de la reunión | dónde escribe `build_docx.py` |
+| `transcription_provider` | `local` | `local` (faster-whisper) o `groq` (Whisper hospedado) |
+| `groq_model` | `whisper-large-v3-turbo` | modelo de Groq |
+| `groq_api_url` | endpoint oficial | se puede sobrescribir para pruebas |
+| `groq_max_upload_bytes` | `25000000` | límite por request; por encima se trocea |
+| `groq_chunk_seconds` / `groq_chunk_overlap_seconds` | `600` / `2` | tamaño de bloque y solapamiento |
+| `groq_requests_per_minute` / `groq_requests_per_day` | `20` / `2000` | cupo local de requests |
+| `groq_audio_seconds_per_hour` / `groq_audio_seconds_per_day` | `7200` / `28800` | cupo local de audio |
 
 Variables equivalentes: `MEETING_REUNIONES_DIR`, `MEETING_WORK_DIR`, `WHISPER_MODEL`,
-`MEETING_PENDIENTES_FILE`, `MEETING_OUTPUT_DIR`, `MEETING_PIPELINE_CONFIG`.
+`MEETING_PENDIENTES_FILE`, `MEETING_OUTPUT_DIR`, `MEETING_PIPELINE_CONFIG`,
+`MEETING_TRANSCRIPTION_PROVIDER`, `GROQ_MODEL`, `GROQ_API_URL`, `GROQ_API_KEY`.
 
 `python _tools/check_environment.py` imprime **de dónde sale cada ruta**.
 
@@ -191,8 +232,12 @@ AAAA-MM-DD-<tema>/
 
 - **Sin atribución de voces.** No hay diarización: no consta quién dijo cada cosa. Asignar
   hablantes sería una inferencia, y el pipeline las prohíbe.
-- **Solo CPU.** ~1,4 s de cómputo por segundo de audio con el modelo `medium`: un audio de
-  80 minutos tarda ~1 h 52 min en una máquina de 4 núcleos. Con GPU, bastante menos.
+- **Cómputo local o Groq.** En CPU local, ~1,4 s de cómputo por segundo de audio con el modelo
+  `medium`: un audio de 80 minutos tarda ~1 h 52 min en una máquina de 4 núcleos. Con GPU,
+  bastante menos. Con Groq, segundos, pero depende de red y de la cuota del free tier.
+- **Groq no rellena pausas.** Devuelve `end` donde termina la frase y a veces ensucia silencios
+  largos con muletillas («Gracias.», «Ya»). El pipeline las descarta con VAD y registra cada
+  descarte; la detección es heurística y está documentada en `PIPELINE.md`.
 - **El análisis y el resumen los redacta una persona.** El pipeline no los genera.
 - **Los `.docx` generados no incluyen índice ni numeración de páginas.**
 
@@ -200,8 +245,9 @@ AAAA-MM-DD-<tema>/
 
 ## Contribuir
 
-Ver [CONTRIBUTING.md](CONTRIBUTING.md). Lo importante: correr `verify_pipeline.py` sobre
-`examples/` antes de abrir un PR, y no agregar nombres de clientes ni rutas absolutas.
+Ver [CONTRIBUTING.md](CONTRIBUTING.md). Lo importante: correr las pruebas offline y
+`verify_pipeline.py` sobre `examples/` antes de abrir un PR, y no agregar nombres de clientes,
+credenciales ni rutas absolutas.
 
 ---
 

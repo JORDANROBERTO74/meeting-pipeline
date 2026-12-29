@@ -47,6 +47,18 @@ DEFAULTS = {
     "model_dir": "",
     "pendientes_file": AUTO,
     "output_dir": AUTO,
+    # Transcripción. El repo es portable: el default es local; un workspace que
+    # quiera Groq lo declara en su config local (o por variable de entorno).
+    "transcription_provider": "local",
+    "groq_model": "whisper-large-v3-turbo",
+    "groq_api_url": "https://api.groq.com/openai/v1/audio/transcriptions",
+    "groq_max_upload_bytes": 25000000,
+    "groq_chunk_seconds": 600,
+    "groq_chunk_overlap_seconds": 2,
+    "groq_requests_per_minute": 20,
+    "groq_requests_per_day": 2000,
+    "groq_audio_seconds_per_hour": 7200,
+    "groq_audio_seconds_per_day": 28800,
 }
 
 # Variables de entorno equivalentes, para CI o para no tocar archivos.
@@ -56,6 +68,9 @@ ENV = {
     "model_dir": "WHISPER_MODEL",
     "pendientes_file": "MEETING_PENDIENTES_FILE",
     "output_dir": "MEETING_OUTPUT_DIR",
+    "transcription_provider": "MEETING_TRANSCRIPTION_PROVIDER",
+    "groq_model": "GROQ_MODEL",
+    "groq_api_url": "GROQ_API_URL",
 }
 
 CONFIG_NAMES = (
@@ -176,6 +191,49 @@ def resolve_raw(raw: str | None, config: dict | None = None) -> Path | None:
     # No está donde dice el cwd: probamos contra work_dir de la config.
     candidate = resolve_work_dir(config) / path
     return candidate if candidate.exists() else path
+
+
+def _string_value(key: str, config: dict | None = None, cli: str | None = None) -> str:
+    """Valor de texto no-ruta: flag > env > config > default."""
+    config = config or load_config()
+    if cli is not None and str(cli).strip():
+        return str(cli).strip()
+    env_name = ENV.get(key)
+    if env_name:
+        env_value = (os.environ.get(env_name) or "").strip()
+        if env_value:
+            return env_value
+    value = config.get(key, DEFAULTS.get(key))
+    if value is not None and str(value).strip():
+        return str(value).strip()
+    return str(DEFAULTS.get(key, ""))
+
+
+def resolve_transcription_provider(config: dict | None = None, cli: str | None = None) -> str:
+    """Proveedor efectivo: ``local`` o ``groq``. Falla ante un valor inválido."""
+    value = _string_value("transcription_provider", config, cli).lower()
+    if value not in ("local", "groq"):
+        raise SystemExit(
+            f"ERROR: transcription_provider inválido: {value!r}. Usá 'local' o 'groq'."
+        )
+    return value
+
+
+def resolve_groq_setting(key: str, config: dict | None = None, cli: str | None = None):
+    """Resuelve una clave de Groq (texto o número) con la precedencia habitual."""
+    config = config or load_config()
+    if cli is not None and str(cli).strip():
+        raw = cli
+    else:
+        env_name = ENV.get(key)
+        env_value = (os.environ.get(env_name) or "").strip() if env_name else ""
+        raw = env_value if env_value else config.get(key, DEFAULTS.get(key))
+    if isinstance(DEFAULTS.get(key), int):
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            raise SystemExit(f"ERROR: {key} debe ser un número entero: {raw!r}")
+    return str(raw).strip()
 
 
 def describe_paths(config: dict | None = None) -> list[tuple[str, str, str]]:

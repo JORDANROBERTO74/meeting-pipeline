@@ -7,6 +7,7 @@ Gracias por mirar. Este proyecto es chico y las reglas también.
 ```bash
 pip install -r requirements.txt
 python -m compileall -q _tools examples
+python -m unittest discover -s tests -v
 
 # las verificaciones, sobre el ejemplo incluido
 python _tools/verify_pipeline.py examples/reuniones/2026-01-15-inventario \
@@ -32,6 +33,11 @@ que no falla cuando debe fallar es peor que no tenerla: da una falsa sensación 
 4. **Las citas se copian, no se inventan.** Todo `[CITA HH:MM:SS]` tiene que existir en
    `transcripcion.md`; `verify_meeting.py` lo comprueba.
 5. **`--raw` no se vuelve opcional.** Es la diferencia entre "verifiqué" y "dije que verifiqué".
+6. **Tests offline, sin red ni credenciales reales.** El proveedor Groq se prueba con un
+   transporte falso y reloj inyectable; nunca se suben audios desde la suite.
+7. **El repo no conoce a quién sirve.** El default de `transcription_provider` es `local`; el
+   proveedor, modelo y rutas de un workspace se configuran fuera de los archivos versionados.
+   Nunca agregues una API key, un `.env` ni un config local de un cliente al repo.
 
 ## Estilo
 

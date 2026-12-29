@@ -3,10 +3,12 @@
 Cómo entra un audio y termina convertido en un resumen ejecutivo auditable y, opcionalmente,
 en un documento entregable.
 
-**Versión 1.4** · Probado con audios reales de 31 y 80 minutos
+**Versión 1.5** · Probado con audios reales de 20, 31, 40 y 80 minutos, en local y con Groq
 
 > Este repo es **portable**: no contiene rutas absolutas ni nombres de clientes.
-> Lo específico de cada proyecto va en `pipeline.config.local.json` del workspace que lo use.
+> Lo específico de cada proyecto va fuera de los archivos versionados: en
+> `meeting-pipeline.config.json` del workspace que lo use, en `pipeline.config.local.json`
+> (ignorado) o en el archivo que apunte `MEETING_PIPELINE_CONFIG`.
 
 ---
 
@@ -25,6 +27,9 @@ flag de línea de comandos  >  variable de entorno  >  config local  >  default 
 | `model_dir` | `WHISPER_MODEL` | `<repo>/_models/faster-whisper-medium` |
 | `pendientes_file` | `MEETING_PENDIENTES_FILE` | `auto` = `<reunión>/../_pendientes.md` |
 | `output_dir` | `MEETING_OUTPUT_DIR` | `auto` = carpeta de la reunión |
+| `transcription_provider` | `MEETING_TRANSCRIPTION_PROVIDER` | `local` (también `groq`) |
+| `groq_model` | `GROQ_MODEL` | `whisper-large-v3-turbo` |
+| `groq_api_url` | `GROQ_API_URL` | endpoint oficial de transcripciones |
 
 **Un proyecto que consume el pipeline** pone su `meeting-pipeline.config.json` en su raíz y
 se lee antes que el del repo. `MEETING_PIPELINE_CONFIG` apunta a un archivo arbitrario.
@@ -54,21 +59,92 @@ ruta que vive en la conversación se pierde con cualquier reconexión. El contex
 | Python | 3.9+ | — |
 | `faster-whisper` | 1.2.1 | `pip install -r requirements.txt` |
 | `av` | **>= 14, < 17** | `av 19` rompe faster-whisper. No actualizar. |
+| `requests` | >= 2.31, < 3 | Cliente HTTP para el proveedor Groq |
 | `python-docx` | >= 1.1 | Solo para el entregable |
 | ffmpeg / ffprobe | cualquiera reciente | En el PATH |
-| Modelo `faster-whisper-medium` | 1,5 GB | `python _tools/setup_model.py`, o `WHISPER_MODEL` |
+| Modelo `faster-whisper-medium` | 1,5 GB | Solo para el proveedor local: `python _tools/setup_model.py`, o `WHISPER_MODEL` |
 
 **Verificar el entorno antes de transcribir:**
 
 ```powershell
 python _tools\check_environment.py
+python _tools\check_environment.py --provider groq
 ```
 
-Comprueba Python, las cuatro dependencias con sus rangos de versión, ffmpeg/ffprobe y el modelo.
-Falla si `av` está fuera de rango, en vez de descubrirlo cuarenta minutos después empezada la
-transcripción.
+Comprueba Python, las dependencias con sus rangos de versión, ffmpeg/ffprobe y el modelo local o,
+si el proveedor es Groq, la presencia de `GROQ_API_KEY` (sin imprimir su valor). Falla si `av` está
+fuera de rango, en vez de descubrirlo cuarenta minutos después empezada la transcripción.
 
 **Resolución del modelo**, en orden: argumento explícito → `WHISPER_MODEL` → `_models/faster-whisper-medium` relativo al repo.
+
+---
+
+## Proveedores de transcripción
+
+El repo es portable: el default es **local** (faster-whisper en CPU). Un workspace puede elegir
+**Groq** (Whisper hospedado) en su configuración local o por invocación:
+
+```powershell
+python _tools\verify_preflight.py grabacion.m4a --provider groq
+python _tools\transcribe.py grabacion.m4a _work\raw-YYYY-MM-DD.json --provider groq
+```
+
+| Clave | Default | Qué es |
+|---|---|---|
+| `transcription_provider` | `local` | `local` o `groq` |
+| `groq_model` | `whisper-large-v3-turbo` | modelo hospedado (también existe `whisper-large-v3`, más preciso y más lento) |
+| `groq_api_url` | endpoint oficial | sobrescribible para pruebas |
+| `groq_max_upload_bytes` | `25000000` | límite por upload (25 MB decimales); por encima se trocea |
+| `groq_chunk_seconds` | `600` | objetivo de duración por bloque |
+| `groq_chunk_overlap_seconds` | `2` | solapamiento en cortes forzados |
+| `groq_requests_per_minute` / `groq_requests_per_day` | `20` / `2000` | cupo local de requests |
+| `groq_audio_seconds_per_hour` / `groq_audio_seconds_per_day` | `7200` / `28800` | cupo local de audio |
+
+**API key:** `GROQ_API_KEY` en el entorno o en el archivo indicado con `--env-file`
+(se toleran `.env`, `.env.txt` y `.env.local` del directorio actual). Esos archivos están
+ignorados por git y la key nunca se imprime.
+
+**Privacidad:** con Groq el audio se envía a un tercero. No usar este proveedor con grabaciones
+confidenciales sin autorización expresa. El proveedor local no sale del equipo.
+
+### Cómo trabaja el proveedor Groq
+
+- El prevuelo con `--provider groq` manda una muestra corta (mismos segundos y mínimo de palabras
+  que el prevuelo local) y no necesita el modelo local.
+- Si el archivo original pesa ≤ `groq_max_upload_bytes`, se envía tal cual en un solo request.
+  Si pesa más, se decodifica a WAV mono 16 kHz, se detectan silencios con Silero VAD, se corta
+  cerca de ellos (con solapamiento si no hay silencio) y se sube cada bloque en FLAC 16 kHz.
+  Los offsets se suman al recomponer; en el solapamiento cada segmento pertenece al bloque cuyo
+  intervalo *core* contiene su inicio, de modo que no se duplica ni se pierde texto.
+- Cada request pasa por un **rate limiter** persistente en `<work_dir>/groq-usage.json`
+  (ventanas móviles de 60 s, 1 h y 24 h). Si falta cupo espera; ante 429 respeta `Retry-After`.
+  Los errores 5xx o de red se reintentan con backoff; 400/401/403/413 fallan con mensaje
+  accionable y sin reintentar.
+- Los topes del free tier usados como default son los publicados al 2026-12: 25 MB por archivo,
+  20 requests/minuto, 2 000/día, 7 200 s de audio/hora y 28 800 s/día. Son configurables y deben
+  revisarse si Groq los cambia.
+- Si un bloque falla definitivamente, las respuestas ya obtenidas quedan guardadas y el error
+  indica qué bloques faltan. Repetir el mismo comando con `--resume` reutiliza esas respuestas
+  sin volver a llamar a la API.
+- Se guardan las respuestas crudas de Groq junto al raw (`<stem>-groq-response.json` o
+  `<stem>-groq-response-NNN.json`). El raw normalizado conserva `provider`, `model`,
+  `model_label`, `speech_vad`, `speech_vad_seconds`, `speech_vad_coverage`, `groq_cleanup` y
+  `chunking`.
+
+### Limpieza sobre silencios (solo proveedor Groq)
+
+Groq devuelve los `end` donde termina la frase y no rellena las pausas; además Whisper puede
+alucinar muletillas en silencios largos. Después de ensamblar los bloques:
+
+1. Se detectan los intervalos de habla con Silero VAD (los parámetros y el motor quedan en
+   `groq_cleanup`).
+2. Se descarta un segmento solo si su texto normalizado es una muletilla genérica de la lista
+   `gracias`, `ya`, `ah`, `baja` **y** su solapamiento con habla VAD es menor que 0,05 s. Cada
+   descarte queda registrado.
+3. Se fusionan rachas de ≥ `max_repeat_run` segmentos idénticos consecutivos **solo si** la racha
+   tiene al menos 0,5 s de habla VAD (repetición real), uniendo el texto con `, `. Las rachas
+   sobre silencio/música no se fusionan: `check_loops.py` debe seguir detectándolas.
+4. No se corrige ni interpreta ningún otro texto.
 
 ---
 
@@ -185,6 +261,25 @@ python _tools\check_loops.py _work\raw-YYYY-MM-DD.json
 python _tools\build_transcript.py _work\raw-YYYY-MM-DD-final.json --out transcripcion.md --header _work\header.md
 ```
 
+**Variante Groq (recomendada para audios no confidenciales):**
+
+```powershell
+# El audio original (m4a/mp4/mp3/...) se pasa directo; no hace falta convertirlo a WAV.
+# El prevuelo y la transcripción usan el mismo proveedor.
+python _tools\verify_preflight.py grabacion-YYYY-MM-DD.<ext> --provider groq
+python _tools\transcribe.py grabacion-YYYY-MM-DD.<ext> _work\raw-YYYY-MM-DD.json --provider groq
+
+# El resto del pipeline es idéntico: verificar cobertura/bucles, construir el .md.
+python _tools\verify_coverage.py _work\raw-YYYY-MM-DD.json
+python _tools\check_loops.py _work\raw-YYYY-MM-DD.json
+python _tools\build_transcript.py _work\raw-YYYY-MM-DD.json --out transcripcion.md --header _work\header.md
+```
+
+Si el workspace configuró `transcription_provider: "groq"`, se puede omitir `--provider`.
+Los archivos >25 MB se trocean automáticamente; el detalle está en
+[Proveedores de transcripción](#proveedores-de-transcripción). Para audios confidenciales, usar
+el proveedor local.
+
 ### Duración real del pase
 
 Medido en CPU, sin GPU: **~1,4 s de cómputo por segundo de audio.**
@@ -197,6 +292,9 @@ Medido en CPU, sin GPU: **~1,4 s de cómputo por segundo de audio.**
 Un audio de una hora **no cabe en una llamada de shell con timeout**. Se corre en background
 y se espera el job. El modelo tarda 6–80 s en cargar: eso es normal, no es un error.
 
+Con Groq, medido con estos mismos audios: 20 min se transcribieron en ~7 s y 40 min en ~12 s de
+API (más la detección local de VAD, ~5–10 s por archivo). Depende de la red y de la cuota.
+
 ### Cómo interpretar la cobertura
 
 **Una cobertura del 100 % es imposible y no es la señal.** El modelo deja huecos chicos en cada
@@ -207,6 +305,12 @@ pausa entre frases (1 a 15 s cada uno).
 | Cobertura | 85 – 97 % | < 85 % |
 | Huecos de 1–15 s | 15–110 (pausas) | es normal |
 | **Hueco máximo** | **< 45 s** | **> 45 s → re-transcribir ese tramo** |
+
+**Base de medición.** Si el raw trae `speech_vad` (proveedor Groq), la cobertura y los huecos se
+calculan **contra los intervalos de habla detectados por Silero VAD**, no contra la duración
+total. Esos intervalos se guardan en el raw y `verify_coverage.py` informa la base usada. Un raw
+local o legado sin `speech_vad` se sigue midiendo contra la duración total, igual que antes.
+`span_coverage` queda como dato informativo (cobertura bruta sobre la duración).
 
 ### Re-transcribir un hueco
 
@@ -258,6 +362,8 @@ Después de corregir, **repetir `check_loops.py`** hasta 0 rachas.
 | `SyntaxWarning: invalid escape sequence` | Ruta Windows dentro de un docstring | Usar `/` en el docstring |
 | Carga del modelo tarda 50–80 s | Normal en CPU, sin GPU | No es un error |
 | El job termina con exit 1 pero el JSON existe | PowerShell convierte el `SyntaxWarning` de stderr en error | Verificar el archivo, no el código de salida |
+| `ERROR: No se encontró GROQ_API_KEY` | Falta la API key del proveedor Groq | Definir `GROQ_API_KEY` o pasar `--env-file`; con `--provider local` no hace falta |
+| `Groq rechazó el request (HTTP 413)` | Bloque mayor al límite de Groq | No debería pasar con el troceado automático; reducir `groq_chunk_seconds` |
 
 ---
 
@@ -460,8 +566,9 @@ meeting-pipeline\
 │   ├── pipeline_config.py   configuración y resolución del modelo
 │   ├── check_environment.py ¿el entorno puede correr el pipeline?
 │   ├── verify_preflight.py  ¿el audio sirve? (antes de transcribir)
-│   ├── transcribe.py        audio → JSON de segmentos
-│   ├── verify_coverage.py   ¿se perdió audio?
+│   ├── transcribe.py        audio → JSON de segmentos (proveedor local o Groq)
+│   ├── transcribe_groq.py   proveedor Groq: API, chunks, cuota, VAD y limpieza
+│   ├── verify_coverage.py   ¿se perdió audio? (duración total o habla VAD)
 │   ├── check_loops.py       ¿hay texto inventado?
 │   ├── build_transcript.py  JSON → transcripcion.md (+ bloque de timestamps)
 │   ├── verify_meeting.py    citas + promoción + pendientes
@@ -479,6 +586,7 @@ meeting-pipeline\
 │
 ├── _plantilla-carpeta\      los archivos vacíos como molde
 ├── examples\                audio sintético + reunión de ejemplo verificable
+├── tests\                   pruebas offline del proveedor y de la cobertura VAD
 ├── _models\                 el modelo (ignorado por git)
 └── _work\                   WAV y JSON temporales (ignorado por git)
 ```
@@ -504,7 +612,7 @@ explícito `--docs-only`, que marca cobertura y bucles como `⚠ SALTADO`.
 
 | Check | Falla si |
 |---|---|
-| Cobertura | < 85 % o algún hueco > 45 s |
+| Cobertura | < 85 % o algún hueco > 45 s (sobre habla VAD si el raw trae `speech_vad`; si no, sobre duración total) |
 | Bucles | alguna racha de ≥ 3 segmentos idénticos con `--strict-loops` |
 | Citas | algún `[CITA]` no existe en la transcripción |
 | Prueba de promoción | `resumen.md` contiene algún término de `forbidden_terms` |
@@ -536,3 +644,4 @@ Códigos: `0` OK (o OK parcial con `--docs-only`), `1` falla, `2` uso incorrecto
 | 1.2 | 07/12/2026 | **Bucles de alucinación** como verificación obligatoria; `verify_pipeline.py` como puerta única; `-c copy` → `pcm_s16le`; pase en background y costo real medido; etapa `.docx`; configuración por workspace; repo portable sin rutas ni nombres de cliente. |
 | 1.3 | 07/12/2026 | **`--raw` obligatorio** en la puerta única (`--docs-only` como escape explícito); `verify_preflight.py` con criterio de **voz**, no de vocabulario; `check_environment.py`; el prevuelo deja de ser manual. |
 | 1.4 | 07/12/2026 | **Rutas totalmente variables**: `reuniones_dir`, `work_dir`, `model_dir`, `pendientes_file`, `output_dir` en configuración, con precedencia flag > entorno > config > default. `check_environment.py` muestra de dónde sale cada ruta. Se distingue qué pide el agente (tema, tipo, asistentes) de lo que se configura una vez. |
+| 1.5 | 29/12/2026 | **Proveedor Groq opcional**: `transcribe.py --provider groq`, prevuelo con Groq, troceado automático >25 MB, rate limiter persistente y reintentos; limpieza de alucinaciones sobre silencio con VAD; cobertura por habla VAD (`speech_vad`) manteniendo compatibilidad con raw local; suite de tests offline. El default del repo sigue siendo local. |

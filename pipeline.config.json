@@ -10,5 +10,15 @@
   "work_dir": "",
   "model_dir": "",
   "pendientes_file": "auto",
-  "output_dir": "auto"
+  "output_dir": "auto",
+  "transcription_provider": "local",
+  "groq_model": "whisper-large-v3-turbo",
+  "groq_api_url": "https://api.groq.com/openai/v1/audio/transcriptions",
+  "groq_max_upload_bytes": 25000000,
+  "groq_chunk_seconds": 600,
+  "groq_chunk_overlap_seconds": 2,
+  "groq_requests_per_minute": 20,
+  "groq_requests_per_day": 2000,
+  "groq_audio_seconds_per_hour": 7200,
+  "groq_audio_seconds_per_day": 28800
 }

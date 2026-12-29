@@ -1,46 +1,45 @@
-"""Transcribe audio with faster-whisper, writing raw segments to JSON.
+"""Transcribe audio with local faster-whisper or the hosted Groq provider.
 
 Usage:
     python transcribe.py <audio> <out.json> [model_path]
+    python transcribe.py <audio> <out.json> --provider groq [--model whisper-large-v3-turbo]
 
-Model resolution, in order:
-    1. explicit <model_path> argument
-    2. WHISPER_MODEL environment variable
-    3. model_dir in pipeline.config.local.json
-    4. _models/faster-whisper-medium, relative to this repo
-
-device = cpu, compute_type = int8, language from pipeline.config.json
+El proveedor se resuelve así: --provider > MEETING_TRANSCRIPTION_PROVIDER >
+transcription_provider de la config > "local" (default del repo portable).
+Para Groq la API key se lee de GROQ_API_KEY o de --env-file.
 """
+import argparse
 import json
 import os
 import sys
 import time
 from pathlib import Path
 
-from faster_whisper import WhisperModel
-
-# Permite importar pipeline_config desde cualquier cwd.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pipeline_config import load_config, resolve_model_path  # noqa: E402
+from pipeline_config import (  # noqa: E402
+    load_config,
+    resolve_model_path,
+    resolve_transcription_provider,
+)
 
 CPU_THREADS = int(os.environ.get("WHISPER_THREADS", "8"))
 
 
-def main() -> int:
-    if len(sys.argv) < 3:
-        print(__doc__)
-        return 2
+def _run_local(
+    audio: str,
+    out_path: str,
+    *,
+    config: dict,
+    cli_model: str | None,
+) -> int:
+    from faster_whisper import WhisperModel
 
-    audio, out_path = sys.argv[1], sys.argv[2]
-    model_path = Path(sys.argv[3]) if len(sys.argv) > 3 else resolve_model_path()
-
-    if not model_path.exists():
+    model_path = resolve_model_path(config, cli_model)
+    if not Path(model_path).exists():
         print(f"ERROR: modelo no encontrado en {model_path}", file=sys.stderr)
         print("  Opcion 1: defini WHISPER_MODEL con la ruta al modelo", file=sys.stderr)
         print("  Opcion 2: corré scripts\\setup-model.ps1 para descargarlo", file=sys.stderr)
         return 3
-
-    config = load_config()
 
     started = time.time()
     model = WhisperModel(str(model_path), device="cpu", compute_type="int8", cpu_threads=CPU_THREADS)
@@ -66,6 +65,7 @@ def main() -> int:
         "language": info.language,
         "language_probability": info.language_probability,
         "model": str(model_path),
+        "provider": "local",
         "segments": rows,
     }
     with open(out_path, "w", encoding="utf-8") as handle:
@@ -73,6 +73,67 @@ def main() -> int:
 
     print(f"[FIN] {len(rows)} segmentos en {time.time() - started:.0f}s -> {out_path}", flush=True)
     return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("audio")
+    parser.add_argument("out_json")
+    parser.add_argument("model_path", nargs="?", default=None,
+                        help="ruta de modelo local (compatibilidad con la invocación vieja)")
+    parser.add_argument("--provider", choices=["local", "groq"], default=None,
+                        help="override del proveedor configurado")
+    parser.add_argument("--model", default=None,
+                        help="modelo de Groq o ruta de modelo local")
+    parser.add_argument("--env-file", default=None,
+                        help="archivo con GROQ_API_KEY (solo proveedor groq)")
+    parser.add_argument("--resume", action="store_true",
+                        help="con Groq, reutilizar respuestas por bloque ya guardadas")
+    args = parser.parse_args()
+
+    try:
+        config = load_config()
+        provider = resolve_transcription_provider(config, args.provider)
+    except SystemExit as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+
+    if provider == "groq":
+        if args.model_path:
+            print(
+                "ERROR: el argumento posicional model_path es solo para el proveedor local. "
+                "Con Groq usá --model <id>.",
+                file=sys.stderr,
+            )
+            return 2
+        from transcribe_groq import GroqError, transcribe_file
+
+        try:
+            transcribe_file(
+                args.audio,
+                args.out_json,
+                config=config,
+                model=args.model,
+                env_file=args.env_file,
+                resume=args.resume,
+            )
+        except GroqError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+        return 0
+
+    if args.env_file:
+        print("AVISO: --env-file se ignora con el proveedor local", file=sys.stderr)
+    if args.resume:
+        print("AVISO: --resume se ignora con el proveedor local", file=sys.stderr)
+    return _run_local(
+        args.audio,
+        args.out_json,
+        config=config,
+        cli_model=args.model or args.model_path,
+    )
 
 
 if __name__ == "__main__":

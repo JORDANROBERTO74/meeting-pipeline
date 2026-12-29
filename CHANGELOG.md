@@ -4,6 +4,37 @@ Todas las versiones notables de este proyecto. El formato sigue
 [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el versionado es
 [SemVer](https://semver.org/lang/es/).
 
+## [1.5.0] — 2026-12-29
+
+### Agregado
+- **Proveedor Groq opcional** para Whisper hospedado: `transcribe.py --provider groq`
+  y `verify_preflight.py --provider groq`. El default portable del repo sigue siendo local.
+- Troceado automático de archivos > 25 MB en cortes cercanos a silencios (con solapamiento y
+  reasignación sin duplicados), offsets exactos y respuestas crudas guardadas junto al raw.
+- Rate limiter persistente en `<work_dir>/groq-usage.json` (ventanas de 60 s, 1 h y 24 h),
+  reintentos con `Retry-After`/backoff para 429/5xx/red y errores accionables para 4xx.
+- Limpieza de alucinaciones de silencio con Silero VAD y fusión de repeticiones reales,
+  con detalle auditable en `groq_cleanup`.
+- Cobertura sobre habla VAD cuando el raw incluye `speech_vad`; los raw locales/legado sin ese
+  campo mantienen el cálculo por duración total. Se agrega `basis` y `span_coverage` como
+  datos informativos sin romper las claves existentes.
+- `tests/test_groq_pipeline.py`: suite offline con unittest (sin red ni API key real).
+- Dependencia `requests>=2.31,<3`; `.env`, `.env.txt` y `.env.local` ignorados por git.
+
+### Cambiado
+- `transcribe.py` ahora despacha entre proveedores manteniendo la compatibilidad con la
+  invocación local anterior. El modelo local se importa solo si ese es el proveedor.
+- `check_environment.py` acepta `--provider`; con Groq verifica `requests`, key presente
+  (valor oculto) y no exige modelo local.
+- `verify_pipeline.py` muestra si la cobertura se midió sobre VAD.
+- Documentación: sección de proveedores en README y PIPELINE, límites del free tier al
+  2026-12, privacidad, chunking, limpieza y guía de tests en CONTRIBUTING.
+
+### Notas de actualización
+- El repo queda portable: la configuración local del workspace que consuma el pipeline
+  (incluido `transcription_provider: "groq"`) vive fuera de los archivos versionados.
+- Los raw de Groq deben llevar `speech_vad` y no necesitan extender `end` artificialmente.
+
 ## [1.4.0] — 2026-12-07
 
 ### Agregado

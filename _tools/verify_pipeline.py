@@ -70,8 +70,9 @@ def check_coverage(raw_path: Path, config: dict) -> tuple[bool, list[str], str]:
             f"hueco de {gap:.0f}s entre {verify_coverage.hhmmss(start)} y {verify_coverage.hhmmss(end)}"
         )
 
+    basis_label = " (VAD)" if result.get("basis") == "vad" else ""
     summary = (
-        f"{result['coverage']:.2%} cobertura · hueco máx "
+        f"{result['coverage']:.2%} cobertura{basis_label} · hueco máx "
         f"{max((g[2] for g in result['gaps']), default=0):.0f}s · "
         f"{len(result['big_gaps'])} huecos > {result['max_gap']:.0f}s"
     )
